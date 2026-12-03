@@ -1,0 +1,59 @@
+name: Signed release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+      SIGNING_STORE: ${{ github.workspace }}/signing.jks
+      SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+      SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - name: Select Git object format
+        env:
+          CHECKOUT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [[ ${#CHECKOUT_SHA} -eq 64 ]]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Android SDK 35
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare signing and version
+        env:
+          STORE: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for setting in STORE SIGNING_STORE_PASSWORD SIGNING_ALIAS SIGNING_KEY_PASSWORD; do
+            if [[ -z "${!setting}" ]]; then
+              echo "::error::Missing release signing secret for $setting"
+              exit 1
+            fi
+          done
+          umask 077
+          printf %s "$STORE" | base64 --decode > "$SIGNING_STORE"
+          echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - run: ./gradlew testReleaseUnitTest lintRelease assembleRelease
+      - name: Publish signed APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk ON-TIME.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify ON-TIME.apk
+          sha256sum ON-TIME.apk > ON-TIME.apk.sha256
+          gh release create "$GITHUB_REF_NAME" ON-TIME.apk ON-TIME.apk.sha256 --verify-tag --generate-notes
+      - if: always()
+        run: rm -f "$SIGNING_STORE"

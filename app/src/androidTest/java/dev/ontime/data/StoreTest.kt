@@ -1,0 +1,137 @@
+package dev.ontime.data
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.*
+import org.junit.runner.RunWith
+import java.time.*
+
+@RunWith(AndroidJUnit4::class)
+class StoreTest {
+    private val india=ZoneId.of("Asia/Kolkata")
+    private var current=LocalDateTime.parse("2026-12-03T08:15")
+    private lateinit var db:LocalDb
+    private lateinit var store:Store
+    private fun epoch(value:LocalDateTime) = value.atZone(india).toInstant().toEpochMilli()
+    private val testClock=object:Clock() {
+            override fun instant():Instant = Instant.ofEpochMilli(epoch(current))
+            override fun getZone():ZoneId = india
+            override fun withZone(zone:ZoneId):Clock = Clock.fixed(instant(),zone)
+    }
+    @Before fun setup() {
+        db=Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(),LocalDb::class.java).build()
+        store=Store(db,testClock)
+    }
+    @After fun close(){ db.close() }
+    @Test fun punchQueueIsDurableOrderedAndIdempotent() = runBlocking {
+        store.punchIn()
+        Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
+        current=current.withHour(18)
+        store.punchOut()
+        Assert.assertTrue(runCatching { store.punchOut() }.isFailure)
+        val row=store.days.first().single()
+        Assert.assertEquals("FULL_DAY",row.status)
+        Assert.assertEquals(75,row.otMinutes)
+        Assert.assertEquals(2,store.pendingCount.first())
+        val first=store.pending().single()
+        store.ack(first.id,11)
+        store.ack(first.id,11)
+        val second=store.pending().single()
+        Assert.assertEquals(11L,second.baseRevision)
+        store.block(second.id,"Concurrent edit")
+        Assert.assertTrue(store.pending().isEmpty())
+        Assert.assertEquals(1,store.blockedCount.first())
+    }
+    @Test fun failedOrFutureCorrectionsRollBackAndLimitIsAtomic() = runBlocking {
+        val start=LocalDateTime.parse("2026-12-02T08:14")
+        val end=start.withHour(17)
+        for(i in 0..2) store.correct("2026-12-02",epoch(start.plusMinutes(i.toLong())),epoch(end),"Timesheet review")
+        Assert.assertTrue(runCatching { store.correct("2026-12-02",epoch(start),epoch(end),"Fourth edit") }.isFailure)
+        Assert.assertEquals(3,store.corrections.first().size)
+        Assert.assertEquals(3,store.pendingCount.first())
+        Assert.assertEquals(epoch(start.plusMinutes(2)),store.days.first().single().inAt)
+    }
+    @Test fun dirtyDaySurvivesConcurrentRemoteAndGuestBindsOnce() = runBlocking {
+        store.bindAccount("one")
+        Assert.assertTrue(runCatching { store.bindAccount("two") }.isFailure)
+        store.punchIn()
+        val queued=store.pending().single()
+        Assert.assertFalse(store.applyRemote("day",queued.key,queued.payload,20))
+        Assert.assertEquals(1,store.days.first().size)
+        store.ack(queued.id,21)
+        Assert.assertTrue(store.applyRemote("day",queued.key,queued.payload,21))
+        Assert.assertEquals(0,store.pendingCount.first())
+    }
+    @Test fun offlinePunchesAndOutboxSurviveReopeningAndBackupRestore() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val databaseName = "persistence-${uid()}.db"
+        fun open() = Room.databaseBuilder(context, LocalDb::class.java, databaseName).build()
+        try {
+            val firstDb = open()
+            val backup = try {
+                val writer = Store(firstDb, testClock)
+                val results = List(2) { async { runCatching { writer.punchIn() } } }.awaitAll()
+                Assert.assertEquals(1, results.count { it.isSuccess })
+                writer.backup()
+            } finally {
+                firstDb.close()
+            }
+            current = current.withHour(17).withMinute(0)
+            val reopenedDb = open()
+            try {
+                val reopened = Store(reopenedDb, testClock)
+                Assert.assertEquals(1, reopened.pendingCount.first())
+                Assert.assertNull(reopened.days.first().single().outAt)
+                reopened.punchOut()
+                Assert.assertEquals("FULL_DAY", reopened.days.first().single().status)
+                Assert.assertEquals(2, reopened.pendingCount.first())
+            } finally {
+                reopenedDb.close()
+            }
+            store.restore(backup)
+            Assert.assertEquals(1, store.pendingCount.first())
+            Assert.assertEquals(epoch(current.withHour(8).withMinute(15)), store.days.first().single().inAt)
+        } finally {
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test fun sundayClassificationSurvivesUntilPunchOut() = runBlocking {
+        current = LocalDateTime.parse("2026-12-06T08:15")
+        Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
+        store.punchIn(extraWork = "C-OFF")
+        Assert.assertEquals("C-OFF", store.days.first().single().extraWork)
+        current = current.plusHours(2)
+        store.punchOut()
+        val closed = store.days.first().single()
+        Assert.assertEquals("EXTRA_WORK", closed.status)
+        Assert.assertEquals(120, closed.workedMinutes)
+        Assert.assertEquals(0, closed.coffHalfDays)
+    }
+
+    @Test fun rejectingACorrectionWithoutACloudRecordRetainsItsProposal() = runBlocking {
+        val date = "2026-12-02"
+        val start = epoch(LocalDateTime.parse("${date}T08:15"))
+        store.correct(date, start, null, "Missed punch")
+        val edit = store.pending().single()
+        store.stageConflict("missing", edit.stream, "{}", 0)
+        store.block(edit.id, "Monthly correction limit reached")
+        store.acceptRemote(edit.stream)
+        Assert.assertTrue(store.days.first().isEmpty())
+        Assert.assertTrue(store.corrections.first().isEmpty())
+        Assert.assertEquals(edit.payload, store.archived.first().single().payload)
+    }
+
+    @Test fun rejectedPunchLeavesNoPartialRecord() = runBlocking {
+        current=current.withHour(13)
+        Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
+        Assert.assertTrue(store.days.first().isEmpty())
+        Assert.assertEquals(0,store.pendingCount.first())
+    }
+}
