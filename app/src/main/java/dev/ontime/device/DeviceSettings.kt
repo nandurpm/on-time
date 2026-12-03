@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -14,7 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import dev.ontime.data.Store
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalTime
@@ -110,46 +115,129 @@ fun DeviceSettings() {
 }
 
 @Composable
-private fun UpdateControl() {
+internal fun AvailableUpdateNotice(activity: FragmentActivity) {
+    UpdateControl(automaticActivity = activity)
+}
+
+@Composable
+private fun UpdateControl(automaticActivity: FragmentActivity? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var release by remember { mutableStateOf<Release?>(null) }
     var apk by remember { mutableStateOf<File?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    val download: (Release) -> Unit = { next ->
+        if (!busy) {
+            busy = true
+            scope.launch {
+                message = "Downloading and verifying APK…"
+                try {
+                    apk = Updater.download(context, next)
+                    message = "Verified APK ready"
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    message = e.localizedMessage ?: "Download failed. Try again."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+    val install: (File) -> Unit = { file ->
+        message = runCatching {
+            if (Updater.install(context, file)) "Installation requested"
+            else "Allow installs from ON TIME, then tap Install update again."
+        }.getOrElse { it.localizedMessage ?: "Installer unavailable" }
+    }
+    if (automaticActivity != null) {
+        DisposableEffect(automaticActivity) {
+            var lastCheck = -5 * 60_000L
+            val lifecycle = automaticActivity.lifecycle
+            val observer = LifecycleEventObserver { _, event ->
+                val now = SystemClock.elapsedRealtime()
+                if (event == Lifecycle.Event.ON_RESUME && release == null && !busy &&
+                    now - lastCheck >= 5 * 60_000L
+                ) {
+                    lastCheck = now
+                    busy = true
+                    scope.launch {
+                        try {
+                            release = Updater.check(context)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // An offline or unavailable feed must not interfere with attendance.
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
+        if (release == null) return
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("ON TIME ${release?.tag} available", style = MaterialTheme.typography.titleSmall)
+                UpdateActions(release, apk, busy, message, showNotes = false,
+                    onDownload = download, onInstall = install,
+                )
+            }
+        }
+        return
+    }
+
     Text("App updates", style = MaterialTheme.typography.titleMedium)
     OutlinedButton(enabled = !busy, onClick = {
+        busy = true
         scope.launch {
-            busy = true
             release = null
             apk = null
             message = "Checking GitHub Releases…"
             try {
                 release = Updater.check(context)
                 message = release?.let { "Available: ${it.tag}" } ?: "You have the latest version"
-            } catch (e: Exception) { message = e.localizedMessage ?: "Check failed" }
-            finally { busy = false }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = e.localizedMessage ?: "Check failed"
+            } finally {
+                busy = false
+            }
         }
     }) { Text("Check for updates") }
+    UpdateActions(release, apk, busy, message, showNotes = true,
+        onDownload = download, onInstall = install,
+    )
+}
+
+@Composable
+private fun UpdateActions(
+    release: Release?,
+    apk: File?,
+    busy: Boolean,
+    message: String,
+    showNotes: Boolean,
+    onDownload: (Release) -> Unit,
+    onInstall: (File) -> Unit,
+) {
     if (message.isNotBlank()) Text(message)
     release?.let { next ->
-        if (next.notes.isNotBlank()) Text(next.notes, style = MaterialTheme.typography.bodySmall)
-        if (apk == null) OutlinedButton(enabled = !busy, onClick = {
-            scope.launch {
-                busy = true
-                message = "Downloading and verifying APK…"
-                try {
-                    apk = Updater.download(context, next)
-                    message = "Verified APK ready"
-                } catch (e: Exception) { message = e.localizedMessage ?: "Download failed. Try again." }
-                finally { busy = false }
-            }
-        }) { Text("Download update") }
+        if (showNotes && next.notes.isNotBlank()) {
+            Text(next.notes, style = MaterialTheme.typography.bodySmall)
+        }
+        if (apk == null) OutlinedButton(enabled = !busy, onClick = { onDownload(next) }) {
+            Text("Download update")
+        }
     }
     apk?.let { file ->
-        Button(onClick = {
-            message = runCatching { if (Updater.install(context, file)) "Installation requested" else "Allow installs from ON TIME, then tap Install update again." }
-                .getOrElse { it.localizedMessage ?: "Installer unavailable" }
-        }) { Text("Install update") }
+        Button(onClick = { onInstall(file) }) { Text("Install update") }
     }
 }
