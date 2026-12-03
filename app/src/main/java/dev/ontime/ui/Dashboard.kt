@@ -1,15 +1,13 @@
 package dev.ontime.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import dev.ontime.data.*
@@ -59,202 +57,119 @@ fun Dashboard(
     val monthly = days.filter { it.date.startsWith(month) }
     val recordedIn = day?.inAt != null
     val complete = day?.outAt != null
-    var confirm by remember { mutableStateOf<String?>(null) }
-    var permission by remember { mutableIntStateOf(0) }
-    var extra by remember { mutableStateOf("") }
+    var permission by remember(today) { mutableIntStateOf(0) }
+    var extra by remember(today, day?.extraWork) { mutableStateOf(day?.extraWork.orEmpty()) }
     var verifying by remember { mutableStateOf(false) }
-    val early =
-        runCatching {
-                Duration.between(now.toLocalTime().withSecond(0).withNano(0), LocalTime.parse(end))
-                    .toMinutes()
-                    .toInt()
-            }
-            .getOrDefault(0)
-    val available =
-        listOf(60, 120).filter { early in 1..it && monthly.none { d -> d.permissionMinutes == it } }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("ON TIME", style = MaterialTheme.typography.titleMedium, color = Blue)
-        Text(
-            today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.ENGLISH)),
-            color = Muted,
-        )
-        Column(
-            Modifier.fillMaxWidth()
-                .background(
-                    Brush.linearGradient(listOf(Color(0xFF102A47), Color(0xFF204C77))),
-                    RoundedCornerShape(20.dp),
-                )
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                now.format(clockFormat),
-                color = Color.White,
-                style = MaterialTheme.typography.displayMedium,
-            )
-            Text(
-                holiday?.name ?: if (off) "Weekly off" else "Today’s shift  $start – $end",
-                color = Color(0xFFE0EDFA),
-            )
+    val early = Duration.between(now.toLocalTime().withSecond(0).withNano(0), LocalTime.parse(end)).toMinutes()
+    val permissionsLeft = listOf(60, 120).filter { n -> monthly.none { it.permissionMinutes == n } }
+    val available = permissionsLeft.filter { early in 1L..it.toLong() }
+    val prefs = DevicePrefs(activity)
+    val lateUsed = monthly.count { it.allowance == 1 || it.allowance == 2 }
+    val lateLimit = (settings["firstLimit"]?.toIntOrNull() ?: 3) + (settings["secondLimit"]?.toIntOrNull() ?: 3)
+    val clUsed = leaves.filter { it.date.startsWith(today.year.toString()) && it.type == "CL" }
+        .sumOf { it.halfDays } / 2.0
+    val cl = (settings["annualCL"]?.toDoubleOrNull() ?: 15.0) - clUsed
+    val workMinutes = if (complete) day!!.workedMinutes
+        else day?.inAt?.let { ((now.toInstant().toEpochMilli() - it) / 60000).toInt().coerceAtLeast(0) } ?: 0
+
+    fun punch(isIn: Boolean) {
+        if (busy || verifying) return
+        val choice = extra.takeIf { off }.orEmpty()
+        if (off && choice.isEmpty()) {
+            run("Choose OT or C-OFF for this day.") {}
+            return
         }
-        Section(
-            if (complete) "Attendance completed"
-            else if (recordedIn) "Punched in" else "Ready to punch in"
-        ) {
-            Detail("Punch In", displayTime(day?.inAt, zone))
-            Detail("Punch Out", displayTime(day?.outAt, zone))
-            if (recordedIn)
-                Detail(
-                    "Working duration",
-                    duration(
-                        if (complete) day!!.workedMinutes
-                        else
-                            ((now.toInstant().toEpochMilli() - day!!.inAt!!) / 60000)
-                                .toInt()
-                                .coerceAtLeast(0)
-                    ),
-                )
-            if (day?.secondShift == true) Detail("Shift", "Second shift")
-            if (recordedIn)
-                Detail(
-                    "Punch location",
-                    if ((if (complete) day!!.outLocation else day!!.inLocation) != null) "Captured"
-                    else "Unavailable",
-                )
-            if (complete)
-                Detail("Attendance", human(day!!.status) + if (day.late) " · Late" else "")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        extra = ""
-                        confirm = "Punch In"
-                    },
-                    enabled = !recordedIn && !busy && !verifying,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Punch In")
-                }
-                Button(
-                    onClick = {
-                        permission = 0
-                        extra = day?.extraWork.orEmpty()
-                        confirm = "Punch Out"
-                    },
-                    enabled = recordedIn && !complete && !busy && !verifying,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Punch Out")
-                }
+        val permissionMinutes = permission.takeIf { !off && it in available } ?: 0
+        verifying = true
+        verifyPunch(activity, prefs.biometric) { allowed, note ->
+            verifying = false
+            if (!allowed) run(note) {}
+            else run(if (isIn) "Punch In saved" else "Punch Out saved") {
+                val timestamp = System.currentTimeMillis()
+                val fix = if (prefs.gps) captureLocation(activity)?.let {
+                    Fix(it.latitude, it.longitude, it.accuracy, it.time)
+                } else null
+                if (isIn) store.punchIn(fix, timestamp, choice)
+                else store.punchOut(permissionMinutes, choice, fix, timestamp)
+                Reminders.schedule(activity)
             }
-            val prefs = DevicePrefs(activity)
-            Text(
-                listOf(
-                        if (prefs.biometric) "Device biometric enabled" else "Manual punch",
-                        if (prefs.gps) "Location optional" else "Location off",
-                    )
-                    .joinToString("  ·  "),
-                style = MaterialTheme.typography.bodySmall,
-                color = Muted,
-            )
-        }
-        Section("This month") {
-            Detail(
-                "First late allowance",
-                "${monthly.count { it.allowance == 1 }} / ${settings["firstLimit"] ?: "3"} used",
-            )
-            Detail(
-                "Second late allowance",
-                "${monthly.count { it.allowance == 2 }} / ${settings["secondLimit"] ?: "3"} used",
-            )
-            Detail(
-                "Early departure permissions",
-                listOf(60, 120)
-                    .filter { n -> monthly.none { it.permissionMinutes == n } }
-                    .joinToString(" + ") { "${it/60}h" }
-                    .ifEmpty { "None" },
-            )
-            val clUsed =
-                leaves
-                    .filter { it.date.startsWith(today.year.toString()) && it.type == "CL" }
-                    .sumOf { it.halfDays } / 2.0
-            Detail(
-                "Casual leave remaining",
-                "${(settings["annualCL"]?.toDoubleOrNull() ?: 15.0) - clUsed} days",
-            )
-            Detail("Overtime", duration(monthly.sumOf { it.otMinutes }))
-            Detail(
-                "C-OFF balance",
-                runCatching { "${compOffRemaining(today, days, leaves)} days" }
-                    .getOrDefault("Review leave records"),
-            )
         }
     }
-    confirm?.let { action ->
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            title = { Text(action) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Record $action for today?")
-                    if (off) {
-                        Text("Classify this extra working day")
-                        listOf("OT", "C-OFF").forEach {
-                            FilterChip(
-                                selected = extra == it,
-                                onClick = { extra = it },
-                                label = { Text(it) },
-                            )
-                        }
-                    } else if (action == "Punch Out" && available.isNotEmpty()) {
-                        Text("Use an early departure permission?")
-                        (listOf(0) + available).forEach {
-                            FilterChip(
-                                selected = permission == it,
-                                onClick = { permission = it },
-                                label = {
-                                    Text(
-                                        if (it == 0) "Save without permission"
-                                        else "${it/60}-hour permission"
-                                    )
-                                },
-                            )
-                        }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BrandHeader()
+        SkylineHeader(
+            now.format(clockFormat), "●  Live time",
+            today.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)),
+        )
+        Section("Today’s status") {
+            StatusPill(
+                if (complete) human(day!!.status) else if (recordedIn) "Punched in" else "Not punched in",
+                if (recordedIn) Green else Blue,
+            )
+            Text(holiday?.name ?: if (off) "Weekly off" else "Shift  $start – $end", color = Muted)
+            if (recordedIn) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("In  ${displayTime(day?.inAt, zone)}", color = Ink)
+                Text("Out  ${displayTime(day?.outAt, zone)}", color = Ink)
+            }
+        }
+        if (off && !complete && (!recordedIn || extra.isEmpty())) {
+            Section("Extra work") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("OT", "C-OFF").forEach { selection ->
+                        FilterChip(extra == selection, { extra = selection }, { Text(selection) })
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !off || extra.isNotEmpty(),
-                    onClick = {
-                        confirm = null
-                        verifying = true
-                        val prefs = DevicePrefs(activity)
-                        verifyPunch(activity, prefs.biometric) { allowed, note ->
-                            verifying = false
-                            if (!allowed) run(note) {}
-                            else
-                                run("$action saved on this device") {
-                                    val timestamp = System.currentTimeMillis()
-                                    val location =
-                                        if (prefs.gps) captureLocation(activity) else null
-                                    val fix =
-                                        location?.let {
-                                            Fix(it.latitude, it.longitude, it.accuracy, it.time)
-                                        }
-                                    if (action == "Punch In") store.punchIn(fix, timestamp, extra)
-                                    else store.punchOut(permission, extra, fix, timestamp)
-                                    Reminders.schedule(activity)
-                                }
-                        }
-                    },
-                ) {
-                    Text("Confirm")
+            }
+        }
+        if (recordedIn && !complete && !off && available.isNotEmpty()) {
+            Section("Early-departure permission") {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (listOf(0) + available).forEach { minutes ->
+                        FilterChip(permission == minutes, { permission = minutes }, {
+                            Text(if (minutes == 0) "None" else "${minutes / 60}h")
+                        })
+                    }
                 }
-            },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
-        )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Button(
+                { punch(true) }, enabled = !recordedIn && !busy && !verifying,
+                modifier = Modifier.weight(1f).heightIn(min = 64.dp),
+            ) { Text("Punch In", fontWeight = FontWeight.Bold) }
+            OutlinedButton(
+                { punch(false) }, enabled = recordedIn && !complete && !busy && !verifying,
+                modifier = Modifier.weight(1f).heightIn(min = 64.dp),
+            ) { Text("Punch Out", fontWeight = FontWeight.Bold) }
+        }
+        Section("Punch verification") {
+            Detail("Biometrics", if (prefs.biometric) "Enabled" else "Off")
+            val location = if (complete) day?.outLocation else day?.inLocation
+            Detail("Location", if (location != null) "Captured" else if (prefs.gps) "Optional · no fix" else "Off")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricTile("Work hours", duration(workMinutes), Blue, Modifier.weight(1f))
+            MetricTile("Late used", "$lateUsed / $lateLimit", Orange, Modifier.weight(1f))
+            MetricTile("CL balance", cl.toString().removeSuffix(".0"), Green, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricTile("OT hours", duration(monthly.sumOf { it.otMinutes }), Blue, Modifier.weight(1f))
+            MetricTile("C-OFF", runCatching { compOffRemaining(today, days, leaves).toString().removeSuffix(".0") }.getOrDefault("Review"), Purple, Modifier.weight(1f))
+        }
+        val reminders = listOf(Reminder.FIRST, Reminder.URGENT).filter {
+            prefs.prefs.getBoolean("enabled_$it", it.defaultEnabled)
+        }
+        if (!off && !recordedIn && reminders.isNotEmpty()) {
+            Section("Reminders") {
+                reminders.forEach { reminder ->
+                    val time = prefs.prefs.getString("time_$reminder", reminder.defaultTime) ?: reminder.defaultTime
+                    Detail(reminder.label, LocalTime.parse(time).format(clockFormat))
+                }
+            }
+        }
     }
 }

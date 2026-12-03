@@ -84,6 +84,7 @@ private fun App(activity: FragmentActivity, store: Store) {
                             { page = label },
                             icon = { NavIcon(i, page == label) },
                             label = { Text(label) },
+                            colors = NavigationBarItemDefaults.colors(indicatorColor = PaleBlue),
                         )
                     }
                 }
@@ -92,36 +93,16 @@ private fun App(activity: FragmentActivity, store: Store) {
         Box(Modifier.fillMaxSize().padding(padding)) {
             if (!welcomed) {
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
-                    verticalArrangement = Arrangement.Center,
+                    Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Text("ON TIME", color = Blue, style = MaterialTheme.typography.displaySmall)
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Personal Attendance & Punch Tracker",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Record your first punch on this device. Connect GitHub to back up your attendance when cloud sync is available."
-                    )
-                    Spacer(Modifier.height(32.dp))
+                    BrandHeader()
+                    SkylineHeader("Welcome to ON TIME", "Personal Attendance & Punch Tracker")
                     val enter = {
                         onboarding.edit().putBoolean("done", true).apply()
                         welcomed = true
                     }
-                    Button(
-                        onClick = {
-                            run("") {
-                                Cloud.signIn(activity)
-                                enter()
-                            }
-                        },
-                        enabled = !active,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Continue with GitHub")
-                    }
+                    Section("Sign in") { SignInForm(activity, enter) }
                     OutlinedButton(onClick = enter, modifier = Modifier.fillMaxWidth()) {
                         Text("Use on this device")
                     }

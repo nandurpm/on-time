@@ -17,6 +17,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.ontime.data.Store
+import dev.ontime.ui.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Path
 import java.io.IOException
 import java.time.LocalDate
 import java.time.YearMonth
@@ -47,7 +51,8 @@ fun ReportsScreen(store: Store) {
         if(uri!=null) scope.launch { busy=true; message=saveReport(ctx,uri,report,Format.EXCEL); busy=false }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text("Reports",style=MaterialTheme.typography.headlineMedium)
+        BrandHeader()
+        SkylineHeader("Reports & Analytics", report.label)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             FilterChip(!yearView,{yearView=false},{Text("Monthly")})
             FilterChip(yearView,{yearView=true},{Text("Yearly")})
@@ -57,27 +62,37 @@ fun ReportsScreen(store: Store) {
             Text(report.label, style=MaterialTheme.typography.titleMedium)
             TextButton({monthKey=(if(yearView)month.plusYears(1) else month.plusMonths(1)).toString()},enabled=if(yearView) month.year<today.year else month<YearMonth.from(today)) { Text("Next") }
         }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("Attendance",style=MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(20.dp)) {
-                    val pct=report.percentage
-                    Canvas(Modifier.size(74.dp)) {
-                        val inset=6.dp.toPx()
-                        val ring=Size(size.width-2*inset,size.height-2*inset)
-                        drawArc(Color(0xffdde7f1),-90f,360f,false,Offset(inset,inset),ring,style=Stroke(inset))
-                        drawArc(Color(0xff1b61ae),-90f,(pct ?: 0.0).toFloat()*3.6f,false,Offset(inset,inset),ring,style=Stroke(inset))
+        Section("Attendance summary") {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+                val pct = report.percentage
+                Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val inset = 7.dp.toPx()
+                        val ring = Size(size.width - 2 * inset, size.height - 2 * inset)
+                        drawArc(Line, -90f, 360f, false, Offset(inset,inset), ring, style=Stroke(inset))
+                        val sweep = ((pct ?: 0.0) * 3.6).toFloat().coerceIn(0f, 360f)
+                        drawArc(Green, -90f, sweep * .72f, false, Offset(inset,inset), ring, style=Stroke(inset))
+                        drawArc(Blue, -90f + sweep * .72f, sweep * .28f, false, Offset(inset,inset), ring, style=Stroke(inset))
                     }
-                    Column {
-                        Text(pct?.let { String.format(Locale.getDefault(),"%.1f%%",it) } ?: "—",style=MaterialTheme.typography.headlineMedium)
-                        Text("${report.scheduled.size} scheduled days to date")
-                    }
+                    Text(pct?.let { String.format(Locale.getDefault(), "%.0f%%", it) } ?: "—",
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
                 }
-                Text(report.formula,style=MaterialTheme.typography.bodySmall)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusPill("${report.full} full days", Green)
+                    StatusPill("${report.half} half days", Orange)
+                    Text("${report.scheduled.size} scheduled days to date", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
             }
+            Text(report.formula, style=MaterialTheme.typography.bodySmall, color=Muted)
         }
-        ChartCard("Days present",listOf("Full days" to report.full.toDouble(),"Half days" to report.half.toDouble()))
-        ChartCard("Leave usage",listOf("CL" to report.leaveDays("CL"),"C-OFF" to report.leaveDays("C-OFF"),"LOP" to report.leaveDays("LOP")))
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            MetricTile("Late days", report.late.toString(), Orange, Modifier.weight(1f))
+            MetricTile("Half days", report.half.toString(), Purple, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            MetricTile("OT hours", duration(report.overtime), Blue, Modifier.weight(1f))
+            MetricTile("CL balance", report.clRemaining.toString().removeSuffix(".0"), Green, Modifier.weight(1f))
+        }
         val trends=remember(source,month,yearView,today) {
             val last=if(yearView) YearMonth.of(month.year,12) else month
             (if(yearView) 11 downTo 0 else 5 downTo 0).map { offset ->
@@ -85,13 +100,30 @@ fun ReportsScreen(store: Store) {
                 m.format(DateTimeFormatter.ofPattern("MMM yy",Locale.ENGLISH)) to PeriodReport(source,m.atDay(1),m.atEndOfMonth(),today)
             }.filter { it.second.start<=today }
         }
-        ChartCard("Attendance trend (%)",trends.mapNotNull { (name,r)->r.percentage?.let { name to it } },100.0)
-        ChartCard("Monthly late arrivals",trends.map { it.first to it.second.late.toDouble() })
-        ChartCard("Monthly overtime (hours)",trends.map { it.first to it.second.overtime/60.0 })
-        Text("Period totals",style=MaterialTheme.typography.titleLarge)
-        report.metrics().forEach { row ->
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text(row[0].toString(),Modifier.weight(1f));Text(row[1].toString())
+        Section("Attendance trend") {
+            val points = trends.mapNotNull { (label, value) -> value.percentage?.let { label to it } }
+            if (points.isEmpty()) Text("Attendance will appear after the first scheduled day.", color = Muted)
+            else {
+                Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+                    val inset = 7.dp.toPx()
+                    val step = (size.width - 2 * inset) / (points.size - 1).coerceAtLeast(1)
+                    fun point(i: Int) = Offset(inset + i * step,
+                        inset + (size.height - 2 * inset) * (1f - (points[i].second / 100.0).toFloat().coerceIn(0f, 1f)))
+                    repeat(5) {
+                        val y = inset + (size.height - 2 * inset) * it / 4f
+                        drawLine(Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                    }
+                    val path = Path().apply {
+                        moveTo(point(0).x, point(0).y)
+                        for (i in 1 until points.size) lineTo(point(i).x, point(i).y)
+                    }
+                    drawPath(path, Blue, style = Stroke(2.dp.toPx()))
+                    points.indices.forEach { drawCircle(Blue, 3.dp.toPx(), point(it)) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(points.first().first, color = Muted)
+                    Text(points.last().first, color = Muted)
+                }
             }
         }
         Text("Export report",style=MaterialTheme.typography.titleLarge)
@@ -99,7 +131,7 @@ fun ReportsScreen(store: Store) {
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({
                     if(format==Format.PDF) pdf.launch(format.name(report)) else excel.launch(format.name(report))
-                },enabled=!busy) { Text("Save ${format.ext.uppercase()}") }
+                },enabled=!busy) { Text(if (format == Format.PDF) "Export PDF" else "Export Excel") }
                 TextButton({
                     scope.launch {
                         busy=true
@@ -112,6 +144,12 @@ fun ReportsScreen(store: Store) {
             }
         }
         if(message.isNotEmpty()) Text(message)
+        Section("Detailed summary") {
+            report.metrics().forEach { row -> Detail(row[0].toString(), row[1].toString()) }
+        }
+        ChartCard("Leave usage", listOf("CL" to report.leaveDays("CL"), "C-OFF" to report.leaveDays("C-OFF"), "LOP" to report.leaveDays("LOP")))
+        ChartCard("Monthly late arrivals", trends.map { it.first to it.second.late.toDouble() })
+        ChartCard("Monthly overtime (hours)", trends.map { it.first to it.second.overtime / 60.0 })
     }
 }
 
