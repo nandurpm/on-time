@@ -1,5 +1,5 @@
 # ON TIME
-Personal Attendance & Punch Tracker for Android 8.0 and later. The phone stores daily punches locally. Configure cloud access for Google login and multi-device backup. This is a personal reference application.
+Personal Attendance & Punch Tracker for Android 8.0 and later. The phone stores daily punches locally. Configure cloud access for GitHub login and multi-device backup. This is a personal reference application.
 
 ## Build and test
 Install JDK 17, Android SDK platform 35, Android build tools 35.0.0. The checked-in wrapper downloads and verifies Gradle 8.11.1. Open the repository in Android Studio or run from its root:

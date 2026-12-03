@@ -66,7 +66,7 @@ internal class CloudError(val statusCode: Int): IOException("Cloud request faile
 private fun request(path: String, token: String? = null, post: JSONObject? = null): String {
     val origin = BuildConfig.SUPABASE_URL.trimEnd('/')
     require(origin.startsWith("https://") && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()) {
-        "Google sign-in needs the ON TIME Supabase configuration."
+        "GitHub sign-in needs the ON TIME Supabase configuration."
     }
     val http = URL(origin + path).openConnection() as HttpURLConnection
     return try {
@@ -108,14 +108,15 @@ object Cloud {
     fun email(context: Context): String? = prefs(context).getString("email", null)
     fun signIn(context: Context) {
         require(BuildConfig.SUPABASE_URL.startsWith("https://") && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()) {
-            "Configure the ON TIME Supabase project to enable Google sign-in."
+            "Configure the ON TIME Supabase project to enable GitHub sign-in."
         }
         val verifier = encode(ByteArray(48).also { SecureRandom().nextBytes(it) })
         val challenge = encode(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
         Vault.put(context, "pkce", verifier)
         prefs(context).edit().putLong("pkce_at",System.currentTimeMillis()).apply()
         val url = Uri.parse(BuildConfig.SUPABASE_URL.trimEnd('/') + "/auth/v1/authorize").buildUpon()
-            .appendQueryParameter("provider","google")
+            .appendQueryParameter("provider", "github")
+            .appendQueryParameter("scopes", "user:email")
             .appendQueryParameter("redirect_to",CALLBACK)
             .appendQueryParameter("code_challenge",challenge)
             .appendQueryParameter("code_challenge_method","s256").build()
@@ -123,15 +124,17 @@ object Cloud {
     }
     internal suspend fun callback(c: Context, uri: Uri) = lock.withLock {
         require(uri.scheme=="dev.ontime" && uri.host=="auth" && uri.path=="/callback") { "Invalid sign-in redirect" }
-        val code = requireNotNull(uri.getQueryParameter("code")) { "Google sign-in was cancelled or rejected." }
-        val verifier = requireNotNull(Vault.get(c,"pkce")) { "Start Google sign-in again." }
+        val code = requireNotNull(uri.getQueryParameter("code")) { "GitHub sign-in was cancelled or rejected." }
+        val verifier = requireNotNull(Vault.get(c,"pkce")) { "Start GitHub sign-in again." }
         require(System.currentTimeMillis()-prefs(c).getLong("pkce_at",0) in 0..600000L) { "Sign-in expired. Try again." }
         val session = JSONObject(request("/auth/v1/token?grant_type=pkce",post=JSONObject()
             .put("auth_code",code).put("code_verifier",verifier)))
         val user = session.getJSONObject("user")
+        val email = user.optString("email", "").trim()
+        require(email.isNotEmpty()) { "Verify an email address in GitHub and allow ON TIME to read it." }
         Store.get(c).bindAccount(user.getString("id"))
         saveSession(c,session)
-        prefs(c).edit().remove("pkce").remove("pkce_at").putString("email",user.optString("email")).apply()
+        prefs(c).edit().remove("pkce").remove("pkce_at").putString("email",email).apply()
         describe(c,"Sync pending")
         sync(c)
     }
@@ -189,7 +192,7 @@ class AuthCallbackActivity: Activity() {
         CoroutineScope(Dispatchers.IO).launch {
             val message = try {
                 Cloud.callback(c,uri)
-                "Google account connected"
+                "GitHub account connected"
             } catch (e: Exception) {
                 val reason = e.localizedMessage ?: "Try again"
                 Cloud.describe(c,"Sign-in failed · $reason")

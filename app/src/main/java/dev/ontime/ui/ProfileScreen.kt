@@ -242,7 +242,7 @@ fun ProfileScreen(
                                 Text(cloudState, color = Muted)
                                 if (email == null)
                                     Button(onClick = { run("") { Cloud.signIn(activity) } }) {
-                                        Text("Connect Google")
+                                        Text("Connect GitHub")
                                     }
                                 else {
                                     Button(
@@ -402,7 +402,7 @@ fun ProfileScreen(
             title = { Text("Delete cloud account?") },
             text = {
                 Text(
-                    "This permanently deletes the signed-in account and its cloud attendance records. Attendance history stays on this device. Your Google account is unaffected."
+                    "This permanently deletes the signed-in account and its cloud attendance records. Attendance history stays on this device. Your GitHub account is unaffected."
                 )
             },
             confirmButton = {

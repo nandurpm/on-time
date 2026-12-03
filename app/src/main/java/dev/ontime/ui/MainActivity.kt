@@ -103,7 +103,7 @@ private fun App(activity: FragmentActivity, store: Store) {
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "Record your first punch on this device. Connect Google to back up your attendance when cloud sync is available."
+                        "Record your first punch on this device. Connect GitHub to back up your attendance when cloud sync is available."
                     )
                     Spacer(Modifier.height(32.dp))
                     val enter = {
@@ -120,7 +120,7 @@ private fun App(activity: FragmentActivity, store: Store) {
                         enabled = !active,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Continue with Google")
+                        Text("Continue with GitHub")
                     }
                     OutlinedButton(onClick = enter, modifier = Modifier.fillMaxWidth()) {
                         Text("Use on this device")
