@@ -33,8 +33,6 @@ private val timings =
         PolicyField("saturdayStart", "Saturday start", "08:15"),
         PolicyField("saturdayEnd", "Saturday end", "15:30"),
         PolicyField("latestStart", "Last Punch In", "12:30"),
-        PolicyField("secondShiftStart", "Special shift arrival", "11:30"),
-        PolicyField("secondShiftEnd", "Special shift departure after", "16:00"),
         PolicyField("saturdayOtStart", "Saturday OT start (provisional)", "15:30"),
     )
 private val quantities =
@@ -172,12 +170,8 @@ fun ProfileScreen(
                                         }
                                     }
                                 }
-                                Toggle(
-                                    "Enable special second shift",
-                                    settings["secondShiftEnabled"]?.toBooleanStrictOrNull() ?: true,
-                                ) {
-                                    run("") { store.setting("secondShiftEnabled", it.toString()) }
-                                }
+                                Text("After 10:30 AM and before 12:30 PM, choose Half Day or Second Shift. Second Shift needs 8 hours 15 minutes of work for a full day.",
+                                    style = MaterialTheme.typography.bodySmall)
                                 Toggle(
                                     "Include paid leave in attendance percentage",
                                     settings["includePaidLeave"] == "true",

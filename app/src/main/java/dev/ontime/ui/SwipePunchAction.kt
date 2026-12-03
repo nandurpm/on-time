@@ -19,6 +19,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -31,9 +36,9 @@ internal fun advanceSwipeHandle(progress: Float, delta: Float, travelPx: Float, 
     return (progress + signedDistance / travelPx).coerceIn(0f, 1f)
 }
 
-/** An optional direct-motion gesture. The adjacent Button is the accessible action. */
+/** The visible action needs a drag; a screen-reader action opens a separate confirmation. */
 @Composable
-internal fun SwipePunchAction(label: String, enabled: Boolean, onPunch: () -> Unit) {
+internal fun SwipePunchAction(label: String, enabled: Boolean, onAccessiblePunch: () -> Unit, onPunch: () -> Unit) {
     val callback by rememberUpdatedState(onPunch)
     val haptic by rememberUpdatedState(LocalHapticFeedback.current)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -52,7 +57,13 @@ internal fun SwipePunchAction(label: String, enabled: Boolean, onPunch: () -> Un
         else -> "Swipe right to $action"
     }
 
-    Column(Modifier.fillMaxWidth().clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+        contentDescription = label
+        if (enabled) customActions = listOf(CustomAccessibilityAction("Confirm $label") {
+            onAccessiblePunch()
+            true
+        }) else disabled()
+    }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth()
                 .pointerInput(enabled, rtl, label) {
@@ -117,7 +128,7 @@ internal fun SwipePunchAction(label: String, enabled: Boolean, onPunch: () -> Un
         }
         Text(
             hint,
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier.padding(horizontal = 4.dp).clearAndSetSemantics {},
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (ready) FontWeight.Bold else FontWeight.Normal,
             color = if (ready) colors.primary else colors.onSurfaceVariant,

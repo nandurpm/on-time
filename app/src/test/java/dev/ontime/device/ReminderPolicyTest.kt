@@ -60,4 +60,10 @@ class ReminderPolicyTest {
         assertFalse(shows(Reminder.SAT, day = DayOfWeek.SATURDAY, inside = true, second = true))
         assertTrue(shows(Reminder.SECOND, day = DayOfWeek.SATURDAY, inside = true, second = true))
     }
+    @Test fun secondShiftReminderUsesPunchTimeAndSavedBreak() {
+        val incoming = java.time.Instant.parse("2026-12-03T06:10:00Z")
+        org.junit.Assert.assertEquals(java.time.Instant.parse("2026-12-03T14:25:00Z"), secondShiftTarget(incoming, 0))
+        org.junit.Assert.assertEquals(java.time.Instant.parse("2026-12-03T14:55:00Z"), secondShiftTarget(incoming, 30))
+        org.junit.Assert.assertNull(effectiveReminderTime(Reminder.SECOND, emptyMap(), "16:01"))
+    }
 }

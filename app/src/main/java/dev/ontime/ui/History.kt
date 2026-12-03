@@ -122,8 +122,10 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         halfDayWorked && canRecordLeave &&
             runCatching { compOffRemaining(chosen, all, leaves) >= 0.5 }.getOrDefault(false)
     }
-    val shiftEnd = remember(rec?.rules, chosen) {
+    val shiftEnd = remember(rec, chosen) {
         if (rec == null) null else runCatching {
+            val secondTarget = dev.ontime.device.secondShiftReminderInstant(rec)
+            if (secondTarget != null) return@runCatching secondTarget.atZone(recordedZone).toLocalTime()
             val saturday = chosen.dayOfWeek == DayOfWeek.SATURDAY
             val key = if (saturday) "saturdayEnd" else "weekdayEnd"
             val fallback = if (saturday) "15:30" else "17:00"
@@ -238,10 +240,32 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 Detail("Punch In", displayTime(rec?.inAt, recordedZone))
                 Detail("Punch Out", displayTime(rec?.outAt, recordedZone))
                 rec?.let {
+                    val punchShift = JSONObject(it.rules).optString("punchShift")
+                    if (punchShift == "SECOND_SHIFT") Detail("Shift", "Second Shift")
+                    else if (punchShift == "HALF_DAY") Detail("Shift", "Half Day selected")
                     Detail("Working duration", duration(it.workedMinutes))
                     val actualOut = it.outAt?.let { stamp ->
                         runCatching { Instant.ofEpochMilli(stamp).atZone(ZoneId.of(it.zone)).toLocalTime() }
                             .getOrNull()
+                    }
+                    if (actualOut != null && it.secondShift && shiftEnd != null) {
+                        Detail("Full-day target", shiftEnd.format(clockFormat))
+                    }
+                    if (it.status == "HALF_DAY") {
+                        val explanation = when {
+                            punchShift == "HALF_DAY" -> "Half Day was selected at Punch In."
+                            punchShift == "SECOND_SHIFT" -> "Second Shift needs 8 hours 15 minutes of work."
+                            actualOut != null && shiftEnd != null && actualOut < shiftEnd && it.permissionMinutes == 0 ->
+                                "Punched out before the shift ended without early-departure permission."
+                            it.late && it.allowance == 0 -> "Arrived late without a late-arrival allowance."
+                            else -> "The saved punches did not meet this day’s full-day rule."
+                        }
+                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Why this is a half-day", style = MaterialTheme.typography.titleSmall)
+                                Text(explanation, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                     if (it.status != "EXTRA_WORK" && actualOut != null && shiftEnd != null && actualOut < shiftEnd) {
                         val minutes = (Duration.between(actualOut, shiftEnd).seconds + 59) / 60
@@ -431,6 +455,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                             (rec == null || rec.inAt != inTime || rec.outAt != outTime)) {
                             run("Correction saved") {
                                 store.correct(selected, inTime, outTime, reason.trim())
+                                dev.ontime.device.Reminders.schedule(context)
                                 dialog = ""
                             }
                         }

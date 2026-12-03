@@ -70,6 +70,13 @@ data class DayResult(
     }
 }
 
+enum class PunchShift { REGULAR, HALF_DAY, SECOND_SHIFT }
+
+const val SECOND_SHIFT_WORK_MINUTES = 495L
+
+fun requiresShiftChoice(arrival: LocalTime): Boolean =
+    arrival > LocalTime.of(10, 30) && arrival < LocalTime.of(12, 30)
+
 object AttendanceEngine {
     fun eligiblePermissions(date: LocalDate, at: LocalTime, used: MonthlyUsage, policy: AttendancePolicy): List<Permission> {
         val shortfall = Duration.between(at, policy.end(date))
@@ -83,16 +90,28 @@ object AttendanceEngine {
     fun evaluate(
         date: LocalDate, start: LocalTime, end: LocalTime?,
         used: MonthlyUsage = MonthlyUsage(), policy: AttendancePolicy = AttendancePolicy(),
-        holiday: Boolean = false, permission: Permission? = null, extra: ExtraWork? = null
+        holiday: Boolean = false, permission: Permission? = null, extra: ExtraWork? = null,
+        shift: PunchShift? = null, elapsed: Duration? = null
     ): DayResult {
         require(end == null || end >= start) { "Punch Out must follow Punch In." }
         val arrival = start.truncatedTo(ChronoUnit.MINUTES)
-        if (arrival > policy.latestStart) return DayResult(DayStatus.BLOCKED)
-        val worked = end?.let { (Duration.between(start, it).toMinutes() - policy.breakMinutes).coerceAtLeast(0) } ?: 0
+        if (shift !in setOf(PunchShift.SECOND_SHIFT, PunchShift.HALF_DAY) && arrival > policy.latestStart) return DayResult(DayStatus.BLOCKED)
+        val worked = end?.let { ((elapsed ?: Duration.between(start, it)).toMinutes() - policy.breakMinutes).coerceAtLeast(0) } ?: 0
         if (holiday || date.dayOfWeek !in policy.workingDays) {
             return if (end == null) DayResult(DayStatus.OPEN) else DayResult(
                 DayStatus.EXTRA_WORK, workedMinutes = worked,
                 overtimeMinutes = if (extra == ExtraWork.OT) worked else 0, extra = extra
+            )
+        }
+        if (shift == PunchShift.SECOND_SHIFT || shift == PunchShift.HALF_DAY) {
+            val second = shift == PunchShift.SECOND_SHIFT
+            if (end == null) return DayResult(DayStatus.OPEN, late = !second, secondShift = second)
+            val overtime = (worked - SECOND_SHIFT_WORK_MINUTES).coerceAtLeast(0)
+            val minimum = if (date.dayOfWeek == DayOfWeek.SATURDAY) policy.saturdayOtMinimum else policy.weekdayOtMinimum
+            return DayResult(
+                if (second && worked >= SECOND_SHIFT_WORK_MINUTES) DayStatus.FULL_DAY else DayStatus.HALF_DAY,
+                late = !second, workedMinutes = worked, secondShift = second,
+                overtimeMinutes = if (second && overtime >= minimum) overtime else 0,
             )
         }
         val lateBy = Duration.between(policy.start, arrival).toMinutes()
@@ -103,7 +122,7 @@ object AttendanceEngine {
             lateBy <= policy.secondGraceMinutes && used.second < policy.secondLimit -> Allowance.SECOND
             else -> null
         }
-        val secondShift = policy.secondShiftEnabled && arrival == policy.secondShiftStart
+        val secondShift = shift == null && policy.secondShiftEnabled && arrival == policy.secondShiftStart
         if (end == null) return DayResult(DayStatus.OPEN, late, allowance = allowance, secondShift = secondShift)
         val applied = permission?.also {
             require(it in eligiblePermissions(date, end, used, policy)) { "Permission unavailable for this departure." }

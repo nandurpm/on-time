@@ -90,6 +90,9 @@ fun DeviceSettings() {
         }
         if (alarmStatus.isNotEmpty()) Text(alarmStatus)
         val settings by Store.get(context).settings.collectAsState(initial = emptyMap())
+        val reminderDays by Store.get(context).days.collectAsState(initial = emptyList())
+        val workZone = java.time.ZoneId.of(settings["timezone"] ?: "Asia/Kolkata")
+        val todayRecord = reminderDays.find { it.date == java.time.LocalDate.now(workZone).toString() }
         Reminder.values().forEach { kind ->
             var enabled by remember(kind) { mutableStateOf(prefs.prefs.getBoolean("enabled_$kind", kind.defaultEnabled)) }
             var saved by remember(kind) { mutableStateOf(prefs.prefs.getString("time_$kind", null)) }
@@ -98,7 +101,11 @@ fun DeviceSettings() {
             val fallback = time ?: LocalTime.MIDNIGHT
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(kind.label, Modifier.weight(1f))
-                TextButton(onClick = {
+                if (kind == Reminder.SECOND) {
+                    val end = todayRecord?.takeIf { it.outAt == null }?.let(::secondShiftReminderInstant)
+                    Text(end?.atZone(workZone)?.format(dev.ontime.ui.clockFormat) ?: "After Punch In",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
+                } else TextButton(onClick = {
                     TimePickerDialog(context, { _, hour, minute ->
                         val picked = LocalTime.of(hour, minute)
                         if (!morningTimeAllowed(kind, picked, settings)) {

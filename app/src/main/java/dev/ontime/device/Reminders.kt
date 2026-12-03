@@ -41,8 +41,9 @@ object Reminders {
         val date = now.toLocalDate()
         val prefs = DevicePrefs(context).prefs
         val todayKey = date.toString()
+        val todayRecord = store.days.first().find { it.date == todayKey }
         val canCatchUpToday = only == null && date.dayOfWeek.value in workingDays(settings) &&
-            store.days.first().none { it.date == todayKey && (it.inAt != null || it.outAt != null) } &&
+            todayRecord?.inAt == null && todayRecord?.outAt == null &&
             store.holidays.first().none { it.date == todayKey && it.enabled }
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return@withLock
         for (kind in Reminder.values()) {
@@ -51,17 +52,22 @@ object Reminders {
             val enabled = prefs.getBoolean("enabled_$kind", kind.defaultEnabled)
             val intent = Intent(context, ReminderReceiver::class.java)
                 .putExtra("kind", kind.name)
-            if (!enabled || time == null) {
+            val secondTarget = if (kind == Reminder.SECOND && todayRecord?.outAt == null)
+                todayRecord?.let(::secondShiftReminderInstant) else null
+            val alreadyDelivered = prefs.getString("delivered_$kind", null) == todayKey
+            if (!enabled || (time == null && secondTarget == null) ||
+                (kind == Reminder.SECOND && (alreadyDelivered ||
+                    secondTarget?.isBefore(now.toInstant().minusSeconds(3600)) == true))) {
                 PendingIntent.getBroadcast(context, 500 + kind.ordinal, intent,
                     PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let(alarm::cancel)
                 continue
             }
-            val today = date.atTime(time).atZone(zone)
+            val today = secondTarget?.atZone(zone) ?: date.atTime(requireNotNull(time)).atZone(zone)
             val start = shiftStart(settings, date.dayOfWeek)
             val handled = prefs.getString("delivered_$kind", null) == date.toString()
             val canCatchUp = canCatchUpToday && kind.isMorning && !handled &&
                 (now.toLocalTime() < start || lateMorningReminder(now.toLocalTime(), start))
-            val next = if (!handled && (today.isAfter(now) || canCatchUp)) today else today.plusDays(1)
+            val next = if (kind == Reminder.SECOND || !handled && (today.isAfter(now) || canCatchUp)) today else today.plusDays(1)
             val nominal = next.toInstant().toEpochMilli()
             intent.putExtra("date", next.toLocalDate().toString()).putExtra("at", nominal)
             val pending = PendingIntent.getBroadcast(context, 500 + kind.ordinal, intent,
@@ -88,14 +94,15 @@ object Reminders {
         if (today != intent.getStringExtra("date") || prefs.getString("delivered_$kind", null) == today) return@withLock
         val nominal = intent.getLongExtra("at", Long.MIN_VALUE)
         if (nominal == Long.MIN_VALUE || nominal > now.toInstant().toEpochMilli()) return@withLock
-        val scheduled = effectiveReminderTime(kind, settings, prefs.getString("time_$kind", null))
-            ?: return@withLock
-        if (date.atTime(scheduled).atZone(zone).toInstant() != Instant.ofEpochMilli(nominal)) return@withLock
-        val holiday = store.holidays.first().find { it.enabled && it.date == today }
         val day = store.days.first().find { it.date == today }
+        val target = if (kind == Reminder.SECOND) day?.takeIf { it.outAt == null }?.let(::secondShiftReminderInstant)
+            else effectiveReminderTime(kind, settings, prefs.getString("time_$kind", null))?.let { date.atTime(it).atZone(zone).toInstant() }
+        if (target == null || target.toEpochMilli() != nominal) return@withLock
+        val scheduled = target.atZone(zone).toLocalTime()
+        val holiday = store.holidays.first().find { it.enabled && it.date == today }
         val starts = shiftStart(settings, date.dayOfWeek)
         val time = now.toLocalTime()
-        if (!shouldNotify(kind, date.dayOfWeek, date.dayOfWeek.value in workingDays(settings), holiday != null,
+        if (kind != Reminder.SECOND && !shouldNotify(kind, date.dayOfWeek, date.dayOfWeek.value in workingDays(settings), holiday != null,
                 time, starts, day?.inAt != null, day?.outAt != null, day?.secondShift == true,
                 scheduled)) return@withLock
         val late = kind.isMorning && lateMorningReminder(time, starts)
@@ -105,6 +112,7 @@ object Reminders {
             late -> "Your shift has already started. Punch in if you haven’t yet."
             kind == Reminder.URGENT -> "Your shift starts soon. Remember to punch in."
             kind == Reminder.FIRST -> "Remember to punch in for today's shift."
+            kind == Reminder.SECOND -> "Your second shift is complete. Remember to punch out."
             else -> "Your shift has ended. Remember to punch out."
         }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return@withLock

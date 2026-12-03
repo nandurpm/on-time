@@ -315,6 +315,7 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                     pending = store.pending()
                 }
                 var cursor = prefs(c).getLong("cursor",0)
+                val previousCursor = cursor
                 var conflict = false
                 do {
                     val page = JSONArray(request("/rest/v1/attendance_changes?select=revision,kind,record_key,body&issue=is.null&revision=gt.$cursor&order=revision.asc&limit=100",Cloud.access(c)))
@@ -330,6 +331,7 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                         prefs(c).edit().putLong("cursor",cursor).commit()
                     }
                 } while (page.length()==100 && !conflict)
+                if (cursor != previousCursor) dev.ontime.device.Reminders.schedule(c)
                 if (conflict || store.blockedCount.first() > 0) Cloud.describe(c,"Conflict needs attention")
                 else {
                     prefs(c).edit().putLong("last_synced",System.currentTimeMillis()).apply()
