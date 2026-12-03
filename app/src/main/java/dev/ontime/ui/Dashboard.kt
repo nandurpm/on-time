@@ -6,6 +6,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.unit.dp
@@ -60,10 +64,16 @@ fun Dashboard(
     var permission by remember(today) { mutableIntStateOf(0) }
     var extra by remember(today, day?.extraWork) { mutableStateOf(day?.extraWork.orEmpty()) }
     var verifying by remember { mutableStateOf(false) }
-    val early = Duration.between(now.toLocalTime().withSecond(0).withNano(0), LocalTime.parse(end)).toMinutes()
+    val early = runCatching {
+        Duration.between(now.toLocalTime().withSecond(0).withNano(0), LocalTime.parse(end)).toMinutes()
+    }.getOrDefault(0L)
     val permissionsLeft = listOf(60, 120).filter { n -> monthly.none { it.permissionMinutes == n } }
     val available = permissionsLeft.filter { early in 1L..it.toLong() }
     val prefs = DevicePrefs(activity)
+    val haptic = LocalHapticFeedback.current
+    var swipeMode by remember {
+        mutableStateOf(prefs.prefs.getBoolean("swipe_to_punch", false))
+    }
     val lateUsed = monthly.count { it.allowance == 1 || it.allowance == 2 }
     val lateLimit = (settings["firstLimit"]?.toIntOrNull() ?: 3) + (settings["secondLimit"]?.toIntOrNull() ?: 3)
     val clUsed = leaves.filter { it.date.startsWith(today.year.toString()) && it.type == "CL" }
@@ -73,7 +83,7 @@ fun Dashboard(
         else day?.inAt?.let { ((now.toInstant().toEpochMilli() - it) / 60000).toInt().coerceAtLeast(0) } ?: 0
 
     fun punch(isIn: Boolean) {
-        if (busy || verifying) return
+        if (busy || verifying || (if (isIn) recordedIn else !recordedIn || complete)) return
         val choice = extra.takeIf { off }.orEmpty()
         if (off && choice.isEmpty()) {
             run("Choose OT or C-OFF for this day.") {}
@@ -82,17 +92,21 @@ fun Dashboard(
         val permissionMinutes = permission.takeIf { !off && it in available } ?: 0
         verifying = true
         verifyPunch(activity, prefs.biometric) { allowed, note ->
-            verifying = false
             if (!allowed) run(note) {}
-            else run(if (isIn) "Punch In saved" else "Punch Out saved") {
+            else {
                 val timestamp = System.currentTimeMillis()
-                val fix = if (prefs.gps) captureLocation(activity)?.let {
-                    Fix(it.latitude, it.longitude, it.accuracy, it.time)
-                } else null
-                if (isIn) store.punchIn(fix, timestamp, choice)
-                else store.punchOut(permissionMinutes, choice, fix, timestamp)
-                Reminders.schedule(activity)
+                val stamp = displayTime(timestamp, zone)
+                run(if (isIn) "Punch In saved at $stamp" else "Punch Out saved at $stamp") {
+                    val fix = if (prefs.gps) captureLocation(activity)?.let {
+                        Fix(it.latitude, it.longitude, it.accuracy, it.time)
+                    } else null
+                    if (isIn) store.punchIn(fix, timestamp, choice)
+                    else store.punchOut(permissionMinutes, choice, fix, timestamp)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    Reminders.schedule(activity)
+                }
             }
+            verifying = false
         }
     }
 
@@ -112,12 +126,14 @@ fun Dashboard(
                 if (recordedIn) Green else Blue,
             )
             Text(holiday?.name ?: if (off) "Weekly off" else "Shift  $start – $end", color = Muted)
-            if (recordedIn) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("In  ${displayTime(day?.inAt, zone)}", color = Ink)
-                Text("Out  ${displayTime(day?.outAt, zone)}", color = Ink)
-            }
+            if (recordedIn) Detail("Punch In", displayTime(day?.inAt, zone))
+            if (complete) Detail("Punch Out", displayTime(day?.outAt, zone))
+            if (!complete) Text(
+                if (recordedIn) "Next: Punch Out" else "Next: Punch In",
+                color = Muted, style = MaterialTheme.typography.bodyMedium,
+            )
         }
-        if (off && !complete && (!recordedIn || extra.isEmpty())) {
+        if (off && !complete) {
             Section("Extra work") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("OT", "C-OFF").forEach { selection ->
@@ -137,29 +153,72 @@ fun Dashboard(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (!complete) {
+            val punchLabel = if (recordedIn) "Punch Out" else "Punch In"
+            val waitingForChoice = off && extra !in listOf("OT", "C-OFF")
+            val enabled = !busy && !verifying && !waitingForChoice
+            if (swipeMode) {
+                SwipePunchAction(punchLabel, enabled) { punch(!recordedIn) }
+            }
             Button(
-                { punch(true) }, enabled = !recordedIn && !busy && !verifying,
-                modifier = Modifier.weight(1f).heightIn(min = 64.dp),
-            ) { Text("Punch In", fontWeight = FontWeight.Bold) }
-            OutlinedButton(
-                { punch(false) }, enabled = recordedIn && !complete && !busy && !verifying,
-                modifier = Modifier.weight(1f).heightIn(min = 64.dp),
-            ) { Text("Punch Out", fontWeight = FontWeight.Bold) }
+                onClick = { punch(!recordedIn) }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp),
+            ) {
+                Text(if (recordedIn) "↪" else "↦", style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.clearAndSetSemantics {})
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    when {
+                        verifying -> "Verifying…"
+                        busy -> "Saving…"
+                        swipeMode -> "Tap to $punchLabel"
+                        else -> punchLabel
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (waitingForChoice) Text("Choose OT or C-OFF first.", color = Muted)
+            FilterChip(
+                    selected = swipeMode,
+                    onClick = {
+                        swipeMode = !swipeMode
+                        prefs.prefs.edit().putBoolean("swipe_to_punch", swipeMode).apply()
+                    },
+                    label = { Text("Swipe mode") },
+                    enabled = !busy && !verifying,
+            )
         }
+        ReminderHealthNotice()
         Section("Punch verification") {
             Detail("Biometrics", if (prefs.biometric) "Enabled" else "Off")
             val location = if (complete) day?.outLocation else day?.inLocation
             Detail("Location", if (location != null) "Captured" else if (prefs.gps) "Optional · no fix" else "Off")
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile("Work hours", duration(workMinutes), Blue, Modifier.weight(1f))
-            MetricTile("Late used", "$lateUsed / $lateLimit", Orange, Modifier.weight(1f))
-            MetricTile("CL balance", cl.toString().removeSuffix(".0"), Green, Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile("OT hours", duration(monthly.sumOf { it.otMinutes }), Blue, Modifier.weight(1f))
-            MetricTile("C-OFF", runCatching { compOffRemaining(today, days, leaves).toString().removeSuffix(".0") }.getOrDefault("Review"), Purple, Modifier.weight(1f))
+        BoxWithConstraints {
+            val columns = when {
+                LocalDensity.current.fontScale >= 1.45f || maxWidth < 295.dp -> 1
+                maxWidth >= 430.dp -> 3
+                else -> 2
+            }
+            val metrics = listOf(
+                Triple("Work hours", duration(workMinutes), Blue),
+                Triple("Late used", "$lateUsed / $lateLimit", Orange),
+                Triple("CL balance", cl.toString().removeSuffix(".0"), Green),
+                Triple("OT hours", duration(monthly.sumOf { it.otMinutes }), Blue),
+                Triple("C-OFF", runCatching {
+                    compOffRemaining(today, days, leaves).toString().removeSuffix(".0")
+                }.getOrDefault("Review"), Purple),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                metrics.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { (title, value, tint) ->
+                            MetricTile(title, value, tint, Modifier.weight(1f))
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
         }
         val reminders = listOf(Reminder.FIRST, Reminder.URGENT).filter {
             prefs.prefs.getBoolean("enabled_$it", it.defaultEnabled)

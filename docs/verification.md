@@ -34,3 +34,10 @@ For production signing, create the GitHub environment `release` and add `SIGNING
 Run **Signed release** against `main`, select a newer version (for example `v0.1.2`), and leave **Publish** unchecked to build a same-key candidate without changing the public update feed. Android build codes are derived from the version tag, with a reserved base of 100000 above early pilot APK codes. Verify that the candidate code is higher than installed pilot builds.
 
 On a test phone or emulator, install the prior signed APK and create a sample local attendance record. After the candidate is checked, publish from the same main commit and version. Reopen the prior app, check the banner (or use the manual check when testing an older app), download the update, and approve the Android installer. Reopen Home and History to confirm the new version and the preserved record. A successful GitHub build alone does not verify this flow.
+
+
+## 0.1.3 physical-device checks
+
+- Start on the previous signed release, save a disposable attendance record, then use the in-app update to install the new version and reopen History.
+- On an Android 13+ phone, test notifications allowed and blocked, the **Attendance reminders** and **Urgent reminders** channels, exact-alarm permission, battery saver, airplane mode and reboot. A delayed morning alert may be promoted to one late reminder within 60 minutes of shift start when no punch exists.
+- On a small screen with large text and TalkBack, verify the wide tap action remains usable when Swipe mode is enabled. Try a partly completed swipe; it must not save a punch. Repeat with operating-system dark mode and verify Settings, History and Reports.

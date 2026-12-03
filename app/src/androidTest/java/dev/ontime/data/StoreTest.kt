@@ -57,6 +57,22 @@ class StoreTest {
         Assert.assertEquals(3,store.pendingCount.first())
         Assert.assertEquals(epoch(start.plusMinutes(2)),store.days.first().single().inAt)
     }
+    @Test fun correctionQuotaResetsAtIndiaMidnightEvenWithADifferentWorkZone() = runBlocking {
+        store.setting("timezone", "America/Los_Angeles")
+        val workZone = ZoneId.of("America/Los_Angeles")
+        val date = LocalDate.parse("2026-12-30")
+        val punch = date.atTime(8, 15).atZone(workZone).toInstant().toEpochMilli()
+        current = LocalDateTime.parse("2026-12-31T23:59")
+        repeat(3) { store.correct(date.toString(), punch + it * 60_000, null, "Before reset") }
+        Assert.assertTrue(runCatching {
+            store.correct(date.toString(), punch + 180_000, null, "Fourth attempt")
+        }.exceptionOrNull()?.message?.contains("Monthly correction limit") == true)
+        current = LocalDateTime.parse("2027-01-01T00:00")
+        store.correct(date.toString(), punch + 180_000, null, "After reset")
+        Assert.assertEquals(mapOf("2026-12" to 3, "2027-01" to 1),
+            store.corrections.first().groupingBy { it.actionMonth }.eachCount())
+    }
+
     @Test fun dirtyDaySurvivesConcurrentRemoteAndGuestBindsOnce() = runBlocking {
         store.bindAccount("one")
         Assert.assertTrue(runCatching { store.bindAccount("two") }.isFailure)

@@ -178,16 +178,22 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val day=LocalDate.parse(date)
         require(day<=today && inAt<=now && (outAt==null || outAt<=now)) { "Future punches cannot be recorded." }
         require(reason.isNotBlank() && reason.length<=2000) { "Enter a correction reason (up to 2000 characters)." }
-        val month=YearMonth.from(today).toString()
-        require(dao.correctionCount(month)<3) { "Monthly correction limit reached." }
+        val month = CorrectionQuota.monthAt(now)
+        require(dao.correctionCount(CorrectionQuota.startOf(month), CorrectionQuota.startOf(month.plusMonths(1))) <
+            CorrectionQuota.limit) { "Monthly correction limit reached." }
         val old=dao.day(date)
+        val punchZone = old?.let { ZoneId.of(it.zone) } ?: zone(v)
+        require(at(inAt, punchZone).toLocalDate() == day &&
+            (outAt == null || (outAt > inAt && at(outAt, punchZone).toLocalDate() == day))) {
+            "Punch times must be on the selected day, with Punch Out after Punch In."
+        }
         require(old == null || old.inAt != inAt || old.outAt != outAt) { "Punch times are unchanged." }
         val row=(old ?: newDay(day,inAt,v)).copy(inAt=inAt,outAt=outAt,
             inLocation=if(old?.inAt==inAt) old.inLocation else null,
             outLocation=if(old?.outAt==outAt) old?.outLocation else null)
         dao.put(row)
         recalculate(day)
-        val audit=Correction(uid(),date,now,old?.inAt,old?.outAt,inAt,outAt,reason.trim(),month)
+        val audit=Correction(uid(),date,now,old?.inAt,old?.outAt,inAt,outAt,reason.trim(),month.toString())
         dao.put(audit)
         val stream="day/$date"
         val body=json.toJsonTree(audit).asJsonObject.apply {
@@ -224,7 +230,18 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(owner==null || owner==userId) { "This local database belongs to another account." }
         dao.put(Meta("owner",userId))
     }
-    suspend fun pending():List<Mutation> = dao.pending()
+    suspend fun pending():List<Mutation> = dao.pending().map { proposal ->
+        // Older clients used the work timezone for unsent edits. Preserve the action instant
+        // and mutation identity, but send the month the server derives from that same instant.
+        if (proposal.kind != "correction") proposal else {
+            val body = JsonParser.parseString(proposal.payload).asJsonObject
+            val month = CorrectionQuota.monthAt(body.get("at").asLong).toString()
+            if (body.get("actionMonth")?.takeIf { it.isJsonPrimitive }?.asString == month) proposal else {
+                body.addProperty("actionMonth", month)
+                proposal.copy(payload = body.toString())
+            }
+        }
+    }
     suspend fun block(id:String,reason:String) = db.withTransaction {
         dao.event(id)?.let { dao.update(it.copy(error=reason.take(1000))) }
     }

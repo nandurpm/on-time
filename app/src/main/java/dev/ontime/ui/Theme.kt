@@ -5,10 +5,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,52 +21,133 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import dev.ontime.R
 import androidx.compose.ui.unit.dp
 
-val Ink = Color(0xFF101F41)
-val Blue = Color(0xFF075CCF)
-val Muted = Color(0xFF42586E)
-val Paper = Color(0xFFF0F6FD)
-val PaleBlue = Color(0xFFE4F0FF)
-val Line = Color(0xFFD5E4F4)
-val Green = Color(0xFF127747)
-val Orange = Color(0xFFA45A0C)
-val Purple = Color(0xFF6A46BA)
-val Rose = Color(0xFFA83258)
-val Mint = Color(0xFFE4F6EE)
+@Immutable
+internal data class OnTimePalette(
+    val ink: Color,
+    val blue: Color,
+    val muted: Color,
+    val paper: Color,
+    val surface: Color,
+    val blueWash: Color,
+    val line: Color,
+    val green: Color,
+    val orange: Color,
+    val purple: Color,
+    val rose: Color,
+    val mint: Color,
+    val skyline: Color,
+    val dark: Boolean,
+)
+
+internal val LightPalette = OnTimePalette(
+    ink = Color(0xFF101F41),
+    blue = Color(0xFF075CCF),
+    muted = Color(0xFF42586E),
+    paper = Color(0xFFF0F6FD),
+    surface = Color.White,
+    blueWash = Color(0xFFE4F0FF),
+    line = Color(0xFFD5E4F4),
+    green = Color(0xFF126E43),
+    orange = Color(0xFF92520A),
+    purple = Color(0xFF6A46BA),
+    rose = Color(0xFFA83258),
+    mint = Color(0xFFE4F6EE),
+    skyline = Color(0xFFD8EBFF),
+    dark = false,
+)
+internal val DarkPalette = OnTimePalette(
+    ink = Color(0xFFE8F0FA),
+    blue = Color(0xFF8FC4FF),
+    muted = Color(0xFFAFC3D8),
+    paper = Color(0xFF0C1522),
+    surface = Color(0xFF142237),
+    blueWash = Color(0xFF203856),
+    line = Color(0xFF607996),
+    green = Color(0xFF7DDEA9),
+    orange = Color(0xFFF5C47B),
+    purple = Color(0xFFC7B6FF),
+    rose = Color(0xFFFFAAC1),
+    mint = Color(0xFF193D32),
+    skyline = Color(0xFF1A3454),
+    dark = true,
+)
+
+private val LocalOnTimePalette = staticCompositionLocalOf { LightPalette }
+val Ink: Color @Composable get() = LocalOnTimePalette.current.ink
+val Blue: Color @Composable get() = LocalOnTimePalette.current.blue
+val Muted: Color @Composable get() = LocalOnTimePalette.current.muted
+val Paper: Color @Composable get() = LocalOnTimePalette.current.paper
+val PaleBlue: Color @Composable get() = LocalOnTimePalette.current.blueWash
+val Line: Color @Composable get() = LocalOnTimePalette.current.line
+val Green: Color @Composable get() = LocalOnTimePalette.current.green
+val Orange: Color @Composable get() = LocalOnTimePalette.current.orange
+val Purple: Color @Composable get() = LocalOnTimePalette.current.purple
+val Rose: Color @Composable get() = LocalOnTimePalette.current.rose
+val Mint: Color @Composable get() = LocalOnTimePalette.current.mint
 
 @Composable
 fun OnTimeTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme =
-            lightColorScheme(
-                primary = Blue,
-                onPrimary = Color.White,
-                secondary = Color(0xFF216657),
-                onSecondary = Color.White,
-                primaryContainer = Color(0xFFDEEDFF),
-                onPrimaryContainer = Ink,
-                background = Paper,
-                surface = Color.White,
-                onSurface = Ink,
-                onBackground = Ink,
-            ),
-        content = content,
-    )
+    val palette = if (isSystemInDarkTheme()) DarkPalette else LightPalette
+    val scheme = if (palette.dark) {
+        darkColorScheme(
+            primary = palette.blue,
+            onPrimary = Color(0xFF092B53),
+            secondary = palette.green,
+            onSecondary = Color(0xFF093522),
+            primaryContainer = palette.blueWash,
+            onPrimaryContainer = palette.ink,
+            secondaryContainer = palette.mint,
+            onSecondaryContainer = palette.ink,
+            background = palette.paper,
+            surface = palette.surface,
+            onSurface = palette.ink,
+            onBackground = palette.ink,
+            surfaceVariant = palette.blueWash,
+            onSurfaceVariant = palette.muted,
+            outline = palette.line,
+            outlineVariant = palette.line,
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.blue,
+            onPrimary = Color.White,
+            secondary = Color(0xFF216657),
+            onSecondary = Color.White,
+            primaryContainer = Color(0xFFDEEDFF),
+            onPrimaryContainer = palette.ink,
+            secondaryContainer = palette.mint,
+            onSecondaryContainer = palette.ink,
+            background = palette.paper,
+            surface = palette.surface,
+            onSurface = palette.ink,
+            onBackground = palette.ink,
+            surfaceVariant = palette.blueWash,
+            onSurfaceVariant = palette.muted,
+            outline = Color(0xFF657B92),
+            outlineVariant = palette.line,
+        )
+    }
+    CompositionLocalProvider(LocalOnTimePalette provides palette) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }
 
 @Composable
 fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-        color = Color.White, shadowElevation = 1.dp, border = BorderStroke(1.dp, Line),
+        color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, border = BorderStroke(1.dp, Line),
     ) {
         Column(
             Modifier.fillMaxWidth().padding(18.dp),
@@ -83,7 +168,8 @@ fun Detail(label: String, value: String) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Muted)
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = Ink)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.End, color = Ink)
     }
 }
 
@@ -123,33 +209,38 @@ internal fun SkylineHeader(
     detail: String? = null,
     eyebrow: String? = null,
 ) {
-    Box(
+    val palette = LocalOnTimePalette.current
+    BoxWithConstraints(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(listOf(Color.White, Color(0xFFD8EBFF)))),
+            .background(Brush.linearGradient(listOf(palette.surface, palette.skyline))),
     ) {
-        Canvas(Modifier.align(Alignment.BottomEnd).size(126.dp, 102.dp)) {
+        val showSkyline = maxWidth >= 300.dp && LocalDensity.current.fontScale < 1.35f
+        if (showSkyline) Canvas(Modifier.align(Alignment.BottomEnd).size(126.dp, 102.dp)) {
             val w = size.width
             val h = size.height
-            drawCircle(Color(0xFFFFE6B2), h * .22f, Offset(w * .60f, h * .43f))
-            drawOval(Color(0xFFD0E7FF), Offset(0f, h * .69f), Size(w, h * .38f))
+            drawCircle(if (palette.dark) Color(0xFF6B819B) else Color(0xFFFFE6B2), h * .22f, Offset(w * .60f, h * .43f))
+            drawOval(if (palette.dark) Color(0xFF234666) else Color(0xFFD0E7FF), Offset(0f, h * .69f), Size(w, h * .38f))
             listOf(.43f, .76f, .53f).forEachIndexed { i, height ->
                 val x = w * (.24f + i * .23f)
                 val top = h * (1 - height)
                 drawRoundRect(
-                    brush = Brush.verticalGradient(listOf(Color(0xFF78B7FF), Color(0xFF246CDC)), top, h),
+                    brush = Brush.verticalGradient(
+                        if (palette.dark) listOf(Color(0xFF466B9A), Color(0xFF27415F))
+                        else listOf(Color(0xFF78B7FF), Color(0xFF246CDC)), top, h,
+                    ),
                     topLeft = Offset(x, top), size = Size(w * .20f, h - top),
                     cornerRadius = CornerRadius(4.dp.toPx()),
                 )
                 repeat(3) { floor ->
                     drawRoundRect(
-                        Color(0xFFDFF2FF), Offset(x + w * .071f, top + h * (.09f + floor * .1f)),
+                        (if (palette.dark) Color(0xFF91ABC8) else Color(0xFFDFF2FF)), Offset(x + w * .071f, top + h * (.09f + floor * .1f)),
                         Size(w * .049f, h * .047f), CornerRadius(1.dp.toPx()),
                     )
                 }
             }
         }
         Column(
-            Modifier.fillMaxWidth(.72f).padding(17.dp),
+            Modifier.fillMaxWidth(if (showSkyline) .72f else 1f).padding(17.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (eyebrow != null) StatusPill(eyebrow, Blue)
@@ -164,7 +255,7 @@ internal fun SkylineHeader(
 @Composable
 internal fun MetricTile(label: String, value: String, tint: Color, modifier: Modifier = Modifier) {
     Surface(
-        modifier, shape = RoundedCornerShape(16.dp), color = Color.White,
+        modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, Line),
     ) {
         Column(Modifier.padding(horizontal = 11.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -196,7 +287,7 @@ internal fun SettingsSection(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (expanded) tint.copy(alpha = .36f) else Line),
     ) {
         Column {

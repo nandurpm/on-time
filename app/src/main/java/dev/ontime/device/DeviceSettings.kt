@@ -1,10 +1,15 @@
 package dev.ontime.device
 
 import android.Manifest
+import android.app.NotificationManager
 import android.app.TimePickerDialog
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -46,11 +51,7 @@ fun DeviceSettings() {
         gps = result.values.any { it }
         prefs.prefs.edit().putBoolean("gps", gps).apply()
     }
-    var notificationStatus by remember { mutableStateOf("") }
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationStatus = if (granted) "Notifications enabled" else "Notification permission is off"
-        Reminders.schedule(context)
-    }
+    var alarmStatus by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         DeviceSettingHeading("Punch verification", "Choose how punches are verified on this phone.")
         Toggle("Verify with phone biometrics", biometric) {
@@ -70,10 +71,7 @@ fun DeviceSettings() {
         }
         HorizontalDivider()
         DeviceSettingHeading("Offline reminders", "Set the alerts you want, even without a connection.")
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            TextButton(onClick = { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow notifications") }
-        }
-        if (notificationStatus.isNotEmpty()) Text(notificationStatus)
+        ReminderHealthNotice(showHealthy = true)
         if (Build.VERSION.SDK_INT >= 31) {
             val manager = context.getSystemService(android.app.AlarmManager::class.java)
             var exact by remember { mutableStateOf(manager?.canScheduleExactAlarms() == true) }
@@ -81,39 +79,122 @@ fun DeviceSettings() {
                 exact = manager?.canScheduleExactAlarms() == true
                 Reminders.schedule(context)
             }
+            if (!exact) Text("Exact alarms are off. Android may deliver reminders late.",
+                style = MaterialTheme.typography.bodySmall, color = Muted)
             if (!exact) TextButton(onClick = {
                 val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                     android.net.Uri.parse("package:${context.packageName}"))
-                runCatching { grant.launch(intent) }.onFailure { notificationStatus = "This phone uses approximate reminder times." }
+                runCatching { grant.launch(intent) }.onFailure { alarmStatus = "This phone uses approximate reminder times." }
             }) { Text("Allow exact reminder times") }
         }
+        if (alarmStatus.isNotEmpty()) Text(alarmStatus)
         val settings by Store.get(context).settings.collectAsState(initial = emptyMap())
         Reminder.values().forEach { kind ->
             var enabled by remember(kind) { mutableStateOf(prefs.prefs.getBoolean("enabled_$kind", kind.defaultEnabled)) }
-            val default = when (kind) {
-                Reminder.OUT -> settings["weekdayEnd"]
-                Reminder.SAT -> settings["saturdayEnd"]
-                else -> null
-            } ?: kind.defaultTime
-            var time by remember(kind, default) { mutableStateOf(LocalTime.parse(prefs.prefs.getString("time_$kind", default))) }
+            var saved by remember(kind) { mutableStateOf(prefs.prefs.getString("time_$kind", null)) }
+            var error by remember(kind) { mutableStateOf("") }
+            val time = effectiveReminderTime(kind, settings, saved)
+            val fallback = time ?: LocalTime.MIDNIGHT
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(kind.label, Modifier.weight(1f))
                 TextButton(onClick = {
                     TimePickerDialog(context, { _, hour, minute ->
-                        time = LocalTime.of(hour, minute)
-                        prefs.prefs.edit().putString("time_$kind", time.toString()).apply()
-                        Reminders.schedule(context)
-                    }, time.hour, time.minute, false).show()
-                }) { Text(time.toString()) }
+                        val picked = LocalTime.of(hour, minute)
+                        if (!morningTimeAllowed(kind, picked, settings)) {
+                            error = "Choose a time before the earliest shift start (${morningCutoff(settings)})."
+                        } else {
+                            saved = picked.toString()
+                            error = ""
+                            prefs.prefs.edit().putString("time_$kind", saved).apply()
+                            Reminders.schedule(context)
+                        }
+                    }, fallback.hour, fallback.minute, false).show()
+                }) { Text(time?.toString() ?: "Unavailable") }
                 Switch(enabled, onCheckedChange = {
                     enabled = it
                     prefs.prefs.edit().putBoolean("enabled_$kind", it).apply()
                     Reminders.schedule(context)
                 })
             }
+            if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+            else if (kind.isMorning && time == null) Text("A reminder cannot be scheduled before a midnight shift.",
+                color = MaterialTheme.colorScheme.error)
+            else if (kind.isMorning && saved != null && saved != time?.toString()) {
+                Text("Adjusted earlier to stay ahead of your current shift.", style = MaterialTheme.typography.bodySmall)
+            }
         }
         HorizontalDivider()
         UpdateControl()
+    }
+}
+
+@Composable
+internal fun ReminderHealthNotice(showHealthy: Boolean = false) {
+    val context = LocalContext.current
+    val prefs = remember(context) { DevicePrefs(context).prefs }
+    val lifecycle = remember(context) {
+        generateSequence(context) {
+            (it as? ContextWrapper)?.baseContext?.takeIf { base -> base !== it }
+        }.filterIsInstance<FragmentActivity>().firstOrNull()?.lifecycle
+    }
+    var refreshed by remember { mutableIntStateOf(0) }
+    DisposableEffect(prefs, lifecycle) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key.startsWith("enabled_")) refreshed++
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshed++
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        lifecycle?.addObserver(observer)
+        onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+            lifecycle?.removeObserver(observer)
+        }
+    }
+    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        refreshed++
+        Reminders.schedule(context)
+    }
+    val state = remember(prefs, refreshed) {
+        val channels = Reminder.values().filter { prefs.getBoolean("enabled_$it", it.defaultEnabled) }
+            .map(Reminders::channelFor).toSet()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val blocked = if (manager == null) emptySet() else channels.filter { Reminders.channelBlocked(manager, it) }.toSet()
+        when {
+            channels.isEmpty() -> "No reminders enabled" to false
+            !Reminders.appNotificationsAllowed(context) -> "Reminders are enabled, but Android notifications are off." to true
+            blocked.size == channels.size -> "Android has blocked all enabled reminder channels." to true
+            "urgent" in blocked -> "Android has blocked the Urgent reminders channel." to true
+            "reminders" in blocked -> "Android has blocked the Attendance reminders channel." to true
+            else -> "Reminder notifications are allowed" to false
+        }
+    }
+    if (!state.second && !showHealthy) return
+    val canRequest = Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = if (state.second) MaterialTheme.colorScheme.errorContainer else PaleBlue,
+        contentColor = if (state.second) MaterialTheme.colorScheme.onErrorContainer else Blue,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(state.first, style = MaterialTheme.typography.bodyMedium)
+            if (state.second) {
+                if (canRequest) TextButton(onClick = {
+                    requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }) { Text("Allow notifications") }
+                TextButton(onClick = {
+                    val appSettings = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:${context.packageName}"))
+                    try { context.startActivity(appSettings) }
+                    catch (_: android.content.ActivityNotFoundException) { context.startActivity(fallback) }
+                }) { Text("Open Android notification settings") }
+            }
+        }
     }
 }
 
