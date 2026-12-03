@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import dev.ontime.cloud.Cloud
 import dev.ontime.data.*
+import dev.ontime.device.AvailableUpdateNotice
 import dev.ontime.device.Reminders
 import dev.ontime.reports.MonthlyReportWorker
 import dev.ontime.reports.ReportsScreen
@@ -75,6 +76,7 @@ private fun App(activity: FragmentActivity, store: Store) {
     Scaffold(
         containerColor = Paper,
         snackbarHost = { SnackbarHost(host) },
+        topBar = { if (welcomed) AvailableUpdateNotice(activity) },
         bottomBar = {
             if (welcomed)
                 NavigationBar(containerColor = Color.White) {
