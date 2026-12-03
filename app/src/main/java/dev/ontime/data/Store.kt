@@ -139,7 +139,9 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(!special || classification in setOf("OT","C-OFF")) { "Choose OT or C-OFF for this extra workday." }
         require(special || classification.isEmpty())
         require(!special || permissionMinutes==0)
-        dao.put(row.copy(outAt=now,outLocation=encode(location),permissionMinutes=permissionMinutes,
+        // Verification can finish after the shift ends. No permission is needed then.
+        val appliedMinutes=if (at(now, ZoneId.of(row.zone)).toLocalTime() >= p.end(date)) 0 else permissionMinutes
+        dao.put(row.copy(outAt=now,outLocation=encode(location),permissionMinutes=appliedMinutes,
             extraWork=classification,rules=if(rules===previousRules) row.rules else json.toJson(rules)))
         recalculate(date)
         enqueuePunch(requireNotNull(dao.day(row.date)))
@@ -156,7 +158,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     }
 
     /** Rebuild a calendar month in date order so backdated corrections allocate grace fairly. */
-    private suspend fun recalculate(date:LocalDate) {
+    private suspend fun recalculate(date:LocalDate, reassessPermissionFor:String?=null) {
         var used=MonthlyUsage()
         for(row in dao.month(YearMonth.from(date).toString())) {
             val day=LocalDate.parse(row.date)
@@ -166,7 +168,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             val end=row.outAt?.let { at(it,zone) }
             require(start.toLocalDate()==day && (end==null || end.toLocalDate()==day && end.toInstant()>=start.toInstant())) { "Both punches must be on the work date and in order." }
             val p=policy(v,day)
-            val permission=Permission.values().firstOrNull { it.minutes==row.permissionMinutes }
+            val savedPermission=Permission.values().firstOrNull { it.minutes==row.permissionMinutes }
+            val permission=if(row.date==reassessPermissionFor) savedPermission?.takeIf {
+                end!=null && it in AttendanceEngine.eligiblePermissions(day,end.toLocalTime(),used,p)
+            } else savedPermission
             val extra=when(row.extraWork) { "OT" -> ExtraWork.OT; "C-OFF" -> ExtraWork.C_OFF; else -> null }
             val result=AttendanceEngine.evaluate(day,start.toLocalTime(),end?.toLocalTime(),used,p,row.isHoliday,permission,extra)
             require(result.status!=DayStatus.BLOCKED) { "Normal Punch In closes at ${p.latestStart}." }
@@ -176,6 +181,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             val updated=row.copy(status=result.status.name,late=result.late,workedMinutes=result.workedMinutes.toInt(),
                 otMinutes=result.overtimeMinutes.toInt(),allowance=when(result.allowance) { Allowance.FIRST->1; Allowance.SECOND->2;null->0 },
                 secondShift=result.secondShift,coffHalfDays=credits,
+                permissionMinutes=if (row.date==reassessPermissionFor) result.permission?.minutes ?: 0 else row.permissionMinutes,
                 coffValidThrough=if(credits>0) v["coffExpiryDays"]?.toLongOrNull()?.let { day.plusDays(it).toString() } else null)
             if(updated!=row) dao.put(updated)
             used=used.withDay(result)
@@ -207,7 +213,12 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             inLocation=if(old?.inAt==inAt) old.inLocation else null,
             outLocation=if(old?.outAt==outAt) old?.outLocation else null)
         dao.put(row)
-        recalculate(day)
+        recalculate(day,reassessPermissionFor=date)
+        dao.allLeaves().firstOrNull { it.date==date }?.let { existing ->
+            require(existing.halfDays==1 && dao.day(date)?.status=="HALF_DAY") {
+                "The corrected punches overlap recorded leave."
+            }
+        }
         val audit=Correction(uid(),date,now,old?.inAt,old?.outAt,inAt,outAt,reason.trim(),month.toString())
         dao.put(audit)
         val stream="day/$date"

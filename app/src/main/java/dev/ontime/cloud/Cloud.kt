@@ -330,7 +330,7 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                         prefs(c).edit().putLong("cursor",cursor).commit()
                     }
                 } while (page.length()==100 && !conflict)
-                if (conflict) Cloud.describe(c,"Conflict needs attention")
+                if (conflict || store.blockedCount.first() > 0) Cloud.describe(c,"Conflict needs attention")
                 else {
                     prefs(c).edit().putLong("last_synced",System.currentTimeMillis()).apply()
                     Cloud.describe(c,"Synced · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))

@@ -102,6 +102,7 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
                 listOf(it.date.toString(),it.day?.extraWork ?: "",it.day?.otMinutes ?: 0,(it.day?.coffHalfDays ?: 0)/2.0,if(it.leave?.type=="C-OFF") it.leave.halfDays/2.0 else 0.0) }),
         "Corrections History" to (listOf(listOf("Work date","Modified at","Original IN","Original OUT","New IN","New OUT","Reason")) +
             audit.map { listOf(it.date, Instant.ofEpochMilli(it.at).atZone(ledger.zone).toLocalDateTime().toString(),
-                ledger.time(it.originalIn),ledger.time(it.originalOut),ledger.time(it.correctedIn),ledger.time(it.correctedOut),it.reason) })
+                ledger.time(it.originalIn,byDate[it.date]),ledger.time(it.originalOut,byDate[it.date]),
+                ledger.time(it.correctedIn,byDate[it.date]),ledger.time(it.correctedOut,byDate[it.date]),it.reason) })
     )
 }
