@@ -7,3 +7,5 @@ local.properties
 *.apk
 .env
 supabase/.temp/
+
+.kotlin/
