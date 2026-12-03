@@ -64,6 +64,7 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
     val onboarding = remember { activity.getSharedPreferences("welcome", 0) }
     var welcomed by remember { mutableStateOf(onboarding.getBoolean("done", false)) }
     var page by rememberSaveable { mutableStateOf("Home") }
+    var historyDate by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(store) {
         store.pendingCount.collect { count -> if (count > 0) Cloud.sync(activity) }
     }
@@ -101,7 +102,7 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
                     pages.forEachIndexed { i, label ->
                         NavigationBarItem(
                             page == label,
-                            { page = label },
+                            { historyDate = null; page = label },
                             icon = { NavIcon(i, page == label) },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             colors = NavigationBarItemDefaults.colors(
@@ -141,8 +142,11 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
                             .getOrDefault(ZoneId.of("Asia/Kolkata"))
                     }
                 when (page) {
-                    "Home" -> Dashboard(activity, store, settings, zone, active, run)
-                    "History" -> History(store, settings, zone, run)
+                    "Home" -> Dashboard(activity, store, settings, zone, active, run) { date ->
+                        historyDate = date
+                        page = "History"
+                    }
+                    "History" -> History(store, settings, zone, run, historyDate)
                     "Reports" -> ReportsScreen(store)
                     else -> ProfileScreen(activity, store, settings, run)
                 }

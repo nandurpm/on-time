@@ -68,6 +68,24 @@ fun ReportsScreen(store: Store) {
             Text(report.label, Modifier.weight(1f), textAlign = TextAlign.Center, style=MaterialTheme.typography.titleMedium)
             TextButton({monthKey=(if(yearView)month.plusYears(1) else month.plusMonths(1)).toString()},enabled=if(yearView) month.year<today.year else month<YearMonth.from(today)) { Text("Next") }
         }
+        Text("Export report",style=MaterialTheme.typography.titleLarge)
+        for(format in Format.values()) {
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({
+                    if(format==Format.PDF) pdf.launch(format.name(report)) else excel.launch(format.name(report))
+                },enabled=!busy) { Text(if (format == Format.PDF) "Export PDF" else "Export Excel") }
+                TextButton({
+                    scope.launch {
+                        busy=true
+                        try { share(ctx,report,format); message="" }
+                        catch(e: CancellationException) { throw e }
+                        catch(e: Exception) { message="Sharing failed. ${e.localizedMessage.orEmpty()}" }
+                        finally { busy=false }
+                    }
+                },enabled=!busy) { Text("Share ${format.ext.uppercase()}") }
+            }
+        }
+        if(message.isNotEmpty()) Text(message)
         Section("Attendance summary") {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
                 val pct = report.percentage
@@ -137,24 +155,6 @@ fun ReportsScreen(store: Store) {
                 }
             }
         }
-        Text("Export report",style=MaterialTheme.typography.titleLarge)
-        for(format in Format.values()) {
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({
-                    if(format==Format.PDF) pdf.launch(format.name(report)) else excel.launch(format.name(report))
-                },enabled=!busy) { Text(if (format == Format.PDF) "Export PDF" else "Export Excel") }
-                TextButton({
-                    scope.launch {
-                        busy=true
-                        try { share(ctx,report,format); message="" }
-                        catch(e: CancellationException) { throw e }
-                        catch(e: Exception) { message="Sharing failed. ${e.localizedMessage.orEmpty()}" }
-                        finally { busy=false }
-                    }
-                },enabled=!busy) { Text("Share ${format.ext.uppercase()}") }
-            }
-        }
-        if(message.isNotEmpty()) Text(message)
         Section("Detailed summary") {
             report.metrics().forEach { row -> Detail(row[0].toString(), row[1].toString()) }
         }

@@ -32,10 +32,13 @@ internal fun ledger(store: Store): Flow<Ledger> = combine(
 ) { r, l, c, s -> Ledger(r.days, r.profile, r.holidays, l, c, s) }
 
 internal data class DailyLine(val date: LocalDate, val scheduled: Boolean, val holiday: Holiday?, val day: Day?, val leave: Leave?, val rules: Map<String,String>) {
+    val leaveConflict get() = day?.let { record -> leave?.let(record::hasLeaveConflict) } == true
     val units get() = when(day?.status) { "FULL_DAY" -> 1.0; "HALF_DAY" -> 0.5; else -> 0.0 }
     fun status(today: LocalDate): String {
         val parts = listOfNotNull(holiday?.name ?: if (!scheduled) "Weekly off" else null,
-            day?.let { if(it.status=="OPEN" && date < today) "Missing punch out" else it.status.lowercase().replace('_',' ') }, leave?.let { "${it.type} (${it.halfDays / 2.0} d)" })
+            day?.let { if(it.status=="OPEN" && date < today) "Missing punch out" else it.status.lowercase().replace('_',' ') }, leave?.let { "${it.type} (${it.halfDays / 2.0} d)" },
+            "Leave overlap".takeIf { leaveConflict },
+            "Permission unavailable".takeIf { "unappliedPermissionMinutes" in rules })
         return parts.joinToString(" · ").ifEmpty { if (date < today) "No record" else "Scheduled" }
     }
 }
@@ -57,6 +60,8 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     }.toList()
     val elapsed = rows.filter { it.date <= today }
     val scheduled = elapsed.filter { it.scheduled }
+    val includesUnfinishedToday = scheduled.any { it.date == today && it.day?.outAt == null && it.leave?.halfDays != 2 }
+    val leaveConflicts = rows.count { it.leaveConflict }
     val earned = rows.sumOf { (it.day?.coffHalfDays ?: 0) / 2.0 }
     fun leaveDays(kind: String) = rows.filter { it.leave?.type == kind }.sumOf { it.leave!!.halfDays / 2.0 }
     val full = rows.count { it.units == 1.0 }
@@ -66,7 +71,7 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     val late = rows.count { it.day?.late == true }
     private val includePaid = ledger.settings["includePaidLeave"].toBoolean()
     val percentage = if (scheduled.isEmpty()) null else 100.0 * scheduled.sumOf {
-        val paid = if (includePaid && it.leave?.type in setOf("CL","C-OFF")) (it.leave?.halfDays ?: 0) / 2.0 else 0.0
+        val paid = if (includePaid && !it.leaveConflict && it.leave?.type in setOf("CL","C-OFF")) (it.leave?.halfDays ?: 0) / 2.0 else 0.0
         (it.units + paid).coerceAtMost(1.0)
     } / scheduled.size
     val asOf = minOf(end,today)
@@ -74,9 +79,10 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     val coffRemaining = runCatching { compOffRemaining(asOf, ledger.days, ledger.leave) }.getOrNull()
     val audit = ledger.corrections.filter { it.date >= start.toString() && it.date <= end.toString() }
     val formula = "Attendance = credited days / scheduled days through ${asOf} × 100. Full day = 1, half day = 0.5. " +
-        if (includePaid) "CL and C-OFF credit is included, capped at one day per date." else "Paid leave is excluded."
+        (if (includePaid) "Eligible CL and C-OFF credit is included, capped at one day per date." else "Paid leave is excluded.") +
+        if (includesUnfinishedToday) " Provisional while today is unfinished." else ""
     fun metrics(): List<List<Any>> = listOf(
-        listOf("Scheduled working days to date",scheduled.size),listOf("Full days present",full),listOf("Half days",half),
+        listOf("Leave overlaps to review", leaveConflicts), listOf("Scheduled working days to date",scheduled.size),listOf("Full days present",full),listOf("Half days",half),
         listOf("Late arrivals",late),listOf("First late allowances used",rows.count { it.day?.allowance == 1 }),
         listOf("Second late allowances used",rows.count { it.day?.allowance == 2 }),
         listOf("Holidays",rows.count { it.holiday != null }),listOf("Weekly offs",rows.count { !it.scheduled && it.holiday == null }),

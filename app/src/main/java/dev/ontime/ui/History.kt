@@ -29,7 +29,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 @Composable
-fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction) {
+fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction, initialDate: String? = null) {
     val currentTime by produceState(Instant.now()) {
         while (true) {
             value = Instant.now()
@@ -40,9 +40,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val all by store.days.collectAsState(initial = emptyList())
     val holidays by store.holidays.collectAsState(initial = emptyList())
     val leaves by store.leave.collectAsState(initial = emptyList())
-    var monthText by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
+    var monthText by rememberSaveable(initialDate) { mutableStateOf(YearMonth.from(initialDate?.let(LocalDate::parse) ?: today).toString()) }
     val month = YearMonth.parse(monthText)
-    var selected by rememberSaveable { mutableStateOf(today.toString()) }
+    var selected by rememberSaveable(initialDate) { mutableStateOf(initialDate ?: today.toString()) }
     var calendar by rememberSaveable { mutableStateOf(true) }
     var filter by rememberSaveable { mutableStateOf("All") }
     var dialog by remember { mutableStateOf("") }
@@ -116,6 +116,21 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val rec = byDate[selected]
     val recordedZone = rec?.let { ZoneId.of(it.zone) } ?: zone
     val recordedLeave = leaveMap[selected].orEmpty()
+    if (dialog == "cancelLeave") {
+        AlertDialog(
+            onDismissRequest = { dialog = "" },
+            title = { Text("Cancel recorded leave?") },
+            text = { Text("The leave balance will be recalculated. The recorded punches will stay in History.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val date = selected
+                    dialog = ""
+                    run("Leave entry cancelled") { store.cancelLeave(date) }
+                }) { Text("Cancel leave") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Keep leave") } },
+        )
+    }
     val halfDayWorked = rec?.status == "HALF_DAY"
     val canRecordLeave = recordedLeave.isEmpty() && (rec == null || halfDayWorked)
     val canApplyCompOff = remember(chosen, all, leaves, canRecordLeave, halfDayWorked) {
@@ -271,6 +286,10 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         val minutes = (Duration.between(actualOut, shiftEnd).seconds + 59) / 60
                         Detail("Early departure", "${minutes} min before ${shiftEnd.format(clockFormat)}")
                     }
+                    val unapplied = JSONObject(it.rules).optInt("unappliedPermissionMinutes")
+                    if (unapplied > 0) {
+                        Detail("Permission unavailable", "${unapplied / 60}h requested")
+                    }
                     if (it.permissionMinutes > 0) {
                         Detail("Early-departure permission", "${it.permissionMinutes / 60} hour")
                     }
@@ -299,7 +318,13 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         )
                     }
                 holidayMap[selected]?.let { Text(it.greeting, color = Muted) }
-                leaveMap[selected].orEmpty().forEach { Detail(it.type, "${it.halfDays/2.0} days") }
+                recordedLeave.forEach { entry ->
+                    Detail(entry.type, "${entry.halfDays / 2.0} days")
+                    if (rec?.hasLeaveConflict(entry) == true) {
+                        Text("Leave overlaps attendance. Review the punches or cancel the leave entry.", color = Orange)
+                        TextButton(onClick = { dialog = "cancelLeave" }) { Text("Cancel leave entry") }
+                    }
+                }
                 Detail("Corrections · $quotaMonthName", quotaLabel)
                 if (correctionsRemaining == 0) {
                     Text("Monthly quota exhausted. Resets on the first day of the month (India time).",

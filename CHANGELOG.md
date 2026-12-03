@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1
+- Keep both punches when offline devices claim the same monthly permission. The earliest eligible work date takes precedence.
+- Flag overlapping leave in History and reports. Cancel the leave from History to restore its balance without changing punches.
+- Open the most recent missing Punch Out directly from Home. Move report exports ahead of the charts and label unfinished attendance percentages as provisional.
+- Include the swipe, shift choice, punch cutoff, and backup fixes merged since v0.1.5.
+
 ## 0.1.4
 - Raise the monthly punch-correction limit from three to five on Android and Supabase. Existing corrections still count, and the quota resets at the start of the month in India time.
 - Count unapproved departure before the scheduled shift end as a half-day on new punch-outs. Prior closed days keep their recorded policy.
