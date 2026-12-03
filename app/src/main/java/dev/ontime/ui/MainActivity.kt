@@ -1,5 +1,6 @@
 package dev.ontime.ui
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -19,6 +20,7 @@ import androidx.fragment.app.FragmentActivity
 import dev.ontime.cloud.Cloud
 import dev.ontime.data.*
 import dev.ontime.device.AvailableUpdateNotice
+import dev.ontime.device.UpdateAlerts
 import dev.ontime.device.Reminders
 import dev.ontime.reports.MonthlyReportWorker
 import dev.ontime.reports.ReportsScreen
@@ -30,18 +32,35 @@ import kotlinx.coroutines.launch
 typealias RunAction = (String, suspend () -> Unit) -> Unit
 
 class MainActivity : FragmentActivity() {
+    private var updateRequest by mutableIntStateOf(0)
+
+    private fun consumeUpdateLink(intent: Intent?) {
+        if (intent?.action == UpdateAlerts.OPEN_UPDATE) {
+            intent.action = Intent.ACTION_MAIN
+            updateRequest++
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeUpdateLink(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        consumeUpdateLink(intent)
+        UpdateAlerts.schedule(this)
         val store = Store.get(this)
         Reminders.schedule(this)
         MonthlyReportWorker.schedule(this)
         Cloud.sync(this)
-        setContent { OnTimeTheme { App(this, store) } }
+        setContent { OnTimeTheme { App(this, store, updateRequest) } }
     }
 }
 
 @Composable
-private fun App(activity: FragmentActivity, store: Store) {
+private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
     val onboarding = remember { activity.getSharedPreferences("welcome", 0) }
     var welcomed by remember { mutableStateOf(onboarding.getBoolean("done", false)) }
     var page by rememberSaveable { mutableStateOf("Home") }
@@ -75,7 +94,7 @@ private fun App(activity: FragmentActivity, store: Store) {
     Scaffold(
         containerColor = Paper,
         snackbarHost = { SnackbarHost(host) },
-        topBar = { if (welcomed) AvailableUpdateNotice(activity) },
+        topBar = { if (welcomed) AvailableUpdateNotice(activity, updateRequest) },
         bottomBar = {
             if (welcomed)
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
