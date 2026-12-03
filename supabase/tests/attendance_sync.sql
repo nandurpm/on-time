@@ -48,5 +48,44 @@ begin
   assert (select count(*) from public.attendance_records) = 0, 'Other user could read attendance';
   assert (select count(*) from public.attendance_changes) = 0, 'Other user could read audit history';
 end $$;
-select 'passed: isolation, retry, conflict preservation and correction quota' as result;
+-- The correction month changes at midnight India time, even when the session
+-- or an Android device's work timezone is still in the previous calendar month.
+set local time zone 'America/Los_Angeles';
+do $$
+declare
+  date_key text := '2020-12-30';
+  stamp bigint := (extract(epoch from timestamptz '2020-12-30 02:45:00+00') * 1000)::bigint;
+  before_at bigint := (extract(epoch from timestamptz '2020-12-31 18:29:59.999+00') * 1000)::bigint;
+  after_at bigint := (extract(epoch from timestamptz '2020-12-31 18:30:00+00') * 1000)::bigint;
+  attempt jsonb;
+  rev bigint;
+  correction_id uuid;
+  payload jsonb;
+begin
+  attempt := public.ontime_write(gen_random_uuid(), 'day', date_key, 0,
+    jsonb_build_object('date', date_key, 'inAt', stamp));
+  assert attempt->>'issue' is null, 'Boundary setup failed';
+  rev := (attempt->>'revision')::bigint;
+  for n in 0..3 loop
+    correction_id := gen_random_uuid();
+    payload := jsonb_build_object('date', date_key,
+      'day', jsonb_build_object('date', date_key, 'inAt', stamp + (n + 1) * 60000),
+      'at', case when n < 3 then before_at else after_at end,
+      'actionMonth', case when n < 3 then '2020-12' else '2021-01' end,
+      'reason', 'Synthetic month boundary');
+    if n = 3 then
+      begin
+        perform public.ontime_write(gen_random_uuid(), 'correction', gen_random_uuid()::text, rev,
+          payload || '{"actionMonth":"2020-12"}');
+        assert false, 'Server accepted the uncrossed work-timezone month';
+      exception when raise_exception then
+        assert sqlerrm = 'Invalid correction metadata', 'Unexpected metadata error';
+      end;
+    end if;
+    attempt := public.ontime_write(correction_id, 'correction', correction_id::text, rev, payload);
+    assert attempt->>'issue' is null, 'Correct India-time month unexpectedly rejected';
+    rev := (attempt->>'revision')::bigint;
+  end loop;
+end $$;
+select 'passed: isolation, retry, conflict preservation, correction quota and India-time rollover' as result;
 rollback;

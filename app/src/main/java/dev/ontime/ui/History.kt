@@ -1,5 +1,6 @@
 package dev.ontime.ui
 
+import android.app.TimePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -14,15 +15,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ontime.data.*
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction) {
-    val today = LocalDate.now(zone)
+    val currentTime by produceState(Instant.now()) {
+        while (true) {
+            value = Instant.now()
+            delay(5_000)
+        }
+    }
+    val today = currentTime.atZone(zone).toLocalDate()
     val all by store.days.collectAsState(initial = emptyList())
     val holidays by store.holidays.collectAsState(initial = emptyList())
     val leaves by store.leave.collectAsState(initial = emptyList())
@@ -49,16 +61,22 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             else -> "No entry"
         }
     }
+    val blue = Blue
+    val orange = Orange
+    val green = Green
+    val rose = Rose
+    val purple = Purple
+    val selectedText = MaterialTheme.colorScheme.onPrimary
     fun tint(date: LocalDate): Color? {
         val key = date.toString()
         val day = byDate[key]
         return when {
-            day?.status == "HALF_DAY" -> Orange
-            day?.late == true -> Orange
-            day?.inAt != null -> Green
-            key in holidayMap -> Rose
-            !leaveMap[key].isNullOrEmpty() -> Blue
-            date.dayOfWeek.value.toString() !in workdays -> Purple
+            day?.status == "HALF_DAY" -> orange
+            day?.late == true -> orange
+            day?.inAt != null -> green
+            key in holidayMap -> rose
+            !leaveMap[key].isNullOrEmpty() -> blue
+            date.dayOfWeek.value.toString() !in workdays -> purple
             else -> null
         }
     }
@@ -87,6 +105,12 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         }
     val chosen = LocalDate.parse(selected)
     val corrections by store.corrections.collectAsState(initial = emptyList())
+    val quotaMonth = CorrectionQuota.monthAt(currentTime.toEpochMilli())
+    val correctionsRemaining = CorrectionQuota.remaining(
+        corrections.count { CorrectionQuota.monthAt(it.at) == quotaMonth },
+    )
+    val quotaLabel = "$correctionsRemaining of ${CorrectionQuota.limit} remaining"
+    val quotaMonthName = quotaMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
     val rec = byDate[selected]
     fun navigate(delta: Long) {
         val next = month.plusMonths(delta)
@@ -151,15 +175,20 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                                 )
                                 .clickable(
                                     enabled = date != null,
+                                    role = Role.Button,
                                     onClick = { selected = date.toString() },
-                                ),
+                                )
+                                .then(if (date == null) Modifier else Modifier.semantics {
+                                    contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)) +
+                                        ", " + label(date) + if (date == chosen) ", selected" else ""
+                                }),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (date != null)
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
                                         date.dayOfMonth.toString(),
-                                        color = if (date == chosen) Color.White else Ink,
+                                        color = if (date == chosen) selectedText else Ink,
                                     )
                                     if (
                                         date.toString() in byDate ||
@@ -169,7 +198,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                                         Box(
                                             Modifier.size(4.dp)
                                                 .background(
-                                                    if (date == chosen) Color.White else Blue,
+                                                    if (date == chosen) selectedText else Blue,
                                                     RoundedCornerShape(2.dp),
                                                 )
                                         )
@@ -214,8 +243,13 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     }
                 holidayMap[selected]?.let { Text(it.greeting, color = Muted) }
                 leaveMap[selected].orEmpty().forEach { Detail(it.type, "${it.halfDays/2.0} days") }
+                Detail("Corrections · $quotaMonthName", quotaLabel)
+                if (correctionsRemaining == 0) {
+                    Text("Monthly quota exhausted. Resets on the first day of the month (India time).",
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
                 Row {
-                    TextButton(onClick = { dialog = "correct" }, enabled = chosen <= today) {
+                    TextButton(onClick = { dialog = "correct" }, enabled = chosen <= today && correctionsRemaining > 0) {
                         Text("Correct punches")
                     }
                     TextButton(onClick = { dialog = "leave" }) { Text("Record leave") }
@@ -271,71 +305,95 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         }
     }
     if (dialog == "correct") {
-        val local: (Long?) -> String = { ms ->
-            ms?.let {
-                Instant.ofEpochMilli(it)
-                    .atZone(zone)
-                    .toLocalTime()
-                    .format(DateTimeFormatter.ofPattern("HH:mm"))
-            } ?: ""
+        val recordZone = rec?.let { ZoneId.of(it.zone) } ?: zone
+        val context = LocalContext.current
+        var arrival by remember(selected) { mutableStateOf(rec?.inAt) }
+        var end by remember(selected) { mutableStateOf(rec?.outAt) }
+        var reason by remember(selected) { mutableStateOf("") }
+        var validationRequested by remember(selected) { mutableStateOf(false) }
+        var selectionError by remember(selected) { mutableStateOf("") }
+        fun chooseTime(current: Long?, fallback: LocalTime, onTimeSelected: (Long) -> Unit) {
+            val initial = current?.let { Instant.ofEpochMilli(it).atZone(recordZone).toLocalTime() }
+                ?: fallback
+            TimePickerDialog(context, { _, hour, minute ->
+                val time = chosen.atTime(hour, minute)
+                val offsets = recordZone.rules.getValidOffsets(time)
+                if (offsets.isEmpty()) {
+                    selectionError = "This time is skipped by a clock change. Choose another time."
+                } else {
+                    selectionError = ""
+                    val previous = current?.let { Instant.ofEpochMilli(it).atZone(recordZone) }
+                    val originalMinute = previous?.toLocalDateTime()?.withSecond(0)?.withNano(0)
+                    onTimeSelected(
+                        if (originalMinute == time && current != null) current
+                        else time.toInstant(offsets.first()).toEpochMilli(),
+                    )
+                }
+            }, initial.hour, initial.minute, android.text.format.DateFormat.is24HourFormat(context)).show()
         }
-        var arrival by remember(selected) { mutableStateOf(local(rec?.inAt)) }
-        var end by remember(selected) { mutableStateOf(local(rec?.outAt)) }
-        var reason by remember { mutableStateOf("") }
-        var error by remember { mutableStateOf("") }
+        val now = currentTime.toEpochMilli()
+        val inTime = arrival
+        val outTime = end
+        val error = when {
+            correctionsRemaining == 0 -> "Monthly correction limit reached."
+            selectionError.isNotBlank() -> selectionError
+            inTime == null && validationRequested -> "Choose a Punch In time."
+            inTime == null -> ""
+            inTime > now || (outTime != null && outTime > now) -> "Punch times cannot be in the future."
+            outTime != null && outTime <= inTime -> "Punch Out must be after Punch In."
+            rec != null && rec.inAt == inTime && rec.outAt == outTime && validationRequested -> "Change at least one punch time."
+            reason.trim().length > 2000 -> "Use 2000 characters or fewer for the reason."
+            reason.isBlank() && validationRequested -> "Enter a reason for the correction."
+            else -> ""
+        }
         AlertDialog(
             onDismissRequest = { dialog = "" },
             title = { Text("Correct $selected") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("$quotaLabel in $quotaMonthName (India time)", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { chooseTime(arrival, LocalTime.of(8, 15)) { arrival = it } }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Punch In: ${arrival?.let { displayTime(it, recordZone) } ?: "Choose time"}")
+                    }
+                    OutlinedButton(onClick = { chooseTime(end, LocalTime.of(17, 0)) { end = it } }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Punch Out: ${end?.let { displayTime(it, recordZone) } ?: "Choose time (optional)"}")
+                    }
+                    if (outTime != null) TextButton(onClick = { end = null; selectionError = "" }) {
+                        Text("Clear Punch Out")
+                    }
                     OutlinedTextField(
-                        arrival,
-                        { arrival = it },
-                        label = { Text("Punch In (HH:mm)") },
-                        singleLine = true,
+                        reason, { reason = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Reason for correction") }, minLines = 2,
+                        isError = (validationRequested && reason.isBlank()) || reason.trim().length > 2000,
                     )
-                    OutlinedTextField(
-                        end,
-                        { end = it },
-                        label = { Text("Punch Out (optional, HH:mm)") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        reason,
-                        { reason = it },
-                        label = { Text("Reason for correction") },
-                    )
+                    if (inTime != null) {
+                        Text(
+                            "IN ${displayTime(inTime, recordZone)} · OUT ${outTime?.let { displayTime(it, recordZone) } ?: "not recorded"} " +
+                                "on $selected. Saving uses one correction.",
+                            style = MaterialTheme.typography.bodySmall, color = Muted,
+                        )
+                    }
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = correctionsRemaining > 0,
                     onClick = {
-                        val pair =
-                            runCatching {
-                                    fun epoch(s: String) =
-                                        chosen
-                                            .atTime(LocalTime.parse(s))
-                                            .atZone(zone)
-                                            .toInstant()
-                                            .toEpochMilli()
-                                    val i = epoch(arrival)
-                                    val o = end.takeIf { it.isNotBlank() }?.let { epoch(it) }
-                                    require(o == null || o > i)
-                                    require(reason.isNotBlank())
-                                    i to o
-                                }
-                                .getOrNull()
-                        if (pair == null)
-                            error = "Enter valid times in 24-hour format and a reason."
-                        else
+                        validationRequested = true
+                        if (error.isBlank() && inTime != null && reason.isNotBlank() &&
+                            (rec == null || rec.inAt != inTime || rec.outAt != outTime)) {
                             run("Correction saved") {
-                                store.correct(selected, pair.first, pair.second, reason.trim())
+                                store.correct(selected, inTime, outTime, reason.trim())
                                 dialog = ""
                             }
-                    }
+                        }
+                    },
                 ) {
-                    Text("Save")
+                    Text("Save correction")
                 }
             },
             dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } },

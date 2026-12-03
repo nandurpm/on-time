@@ -1,6 +1,8 @@
 package dev.ontime.device
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
@@ -9,14 +11,37 @@ import java.time.LocalTime
 class ReminderPolicyTest {
     private fun shows(kind: Reminder, day: DayOfWeek = DayOfWeek.MONDAY, off: Boolean = false,
                       holiday: Boolean = false, now: String = "08:05", inside: Boolean = false,
-                      outside: Boolean = false, second: Boolean = false) =
-        shouldNotify(kind, day, !off, holiday, LocalTime.parse(now), LocalTime.of(8, 15), inside, outside, second)
+                      outside: Boolean = false, second: Boolean = false, scheduled: String? = null) =
+        shouldNotify(kind, day, !off, holiday, LocalTime.parse(now), LocalTime.of(8, 15),
+            inside, outside, second, scheduled?.let(LocalTime::parse))
 
     @Test fun morningOnlyBeforeShiftAndBeforePunch() {
         assertTrue(shows(Reminder.FIRST))
         assertTrue(shows(Reminder.URGENT, now = "08:12"))
         assertFalse(shows(Reminder.URGENT, inside = true))
         assertFalse(shows(Reminder.URGENT, now = "08:15"))
+    }
+
+    @Test fun delayedMorningAlarmsHaveBoundedGrace() {
+        assertTrue(shows(Reminder.URGENT, now = "08:15", scheduled = "08:12"))
+        assertTrue(shows(Reminder.FIRST, now = "09:15", scheduled = "08:05"))
+        assertFalse(shows(Reminder.FIRST, now = "09:16", scheduled = "08:05"))
+        assertFalse(shows(Reminder.FIRST, now = "08:18", scheduled = "08:15"))
+        assertFalse(shows(Reminder.URGENT, now = "08:07", scheduled = "08:12"))
+        assertFalse(shows(Reminder.URGENT, now = "08:19", scheduled = "08:12", inside = true))
+        assertFalse(shows(Reminder.FIRST, now = "08:19", scheduled = "08:05", holiday = true))
+        assertFalse(shows(Reminder.FIRST, now = "08:19", scheduled = "08:05", off = true))
+    }
+
+    @Test fun morningRemindersMustPrecedeEveryConfiguredWorkingShift() {
+        val config = mapOf("weekdayStart" to "08:15", "saturdayStart" to "07:30")
+        assertTrue(morningTimeAllowed(Reminder.FIRST, LocalTime.parse("07:29"), config))
+        assertFalse(morningTimeAllowed(Reminder.URGENT, LocalTime.parse("07:30"), config))
+        assertTrue(morningTimeAllowed(Reminder.OUT, LocalTime.parse("17:00"), config))
+        assertEquals(LocalTime.parse("07:20"), effectiveReminderTime(Reminder.FIRST, config, "08:05"))
+        assertEquals(LocalTime.parse("07:27"), effectiveReminderTime(Reminder.URGENT, config, "08:12"))
+        assertEquals(LocalTime.parse("08:15"), morningCutoff(config + ("workingDays" to "1,2,3,4,5")))
+        assertNull(effectiveReminderTime(Reminder.URGENT, config + ("saturdayStart" to "00:00"), "08:12"))
     }
 
     @Test fun holidaysAndWeekendsOverrideNormalAlarms() {

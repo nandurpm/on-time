@@ -77,7 +77,7 @@ interface RecordsDao {
     @Query("SELECT * FROM leaves ORDER BY date") fun leaves():Flow<List<Leave>>
     @Query("SELECT * FROM leaves ORDER BY date") suspend fun allLeaves():List<Leave>
     @Query("SELECT * FROM corrections ORDER BY at DESC") fun corrections():Flow<List<Correction>>
-    @Query("SELECT COUNT(*) FROM corrections WHERE actionMonth=:month") suspend fun correctionCount(month:String):Int
+    @Query("SELECT COUNT(*) FROM corrections WHERE at >= :start AND at < :end") suspend fun correctionCount(start:Long,end:Long):Int
     @Query("SELECT value FROM meta WHERE name=:name") suspend fun meta(name:String):String?
     @Query("SELECT version FROM revisions WHERE stream=:stream") suspend fun revision(stream:String):Long?
     @Query("SELECT * FROM outbox WHERE id=:id") suspend fun event(id:String):Mutation?

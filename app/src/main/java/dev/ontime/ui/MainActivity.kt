@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
@@ -79,14 +78,20 @@ private fun App(activity: FragmentActivity, store: Store) {
         topBar = { if (welcomed) AvailableUpdateNotice(activity) },
         bottomBar = {
             if (welcomed)
-                NavigationBar(containerColor = Color.White) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     pages.forEachIndexed { i, label ->
                         NavigationBarItem(
                             page == label,
                             { page = label },
                             icon = { NavIcon(i, page == label) },
-                            label = { Text(label) },
-                            colors = NavigationBarItemDefaults.colors(indicatorColor = PaleBlue),
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Blue,
+                                selectedTextColor = Ink,
+                                unselectedIconColor = Muted,
+                                unselectedTextColor = Muted,
+                                indicatorColor = PaleBlue,
+                            ),
                         )
                     }
                 }

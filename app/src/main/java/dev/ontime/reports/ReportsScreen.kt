@@ -10,6 +10,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -50,6 +53,9 @@ fun ReportsScreen(store: Store) {
     val excel = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Format.EXCEL.mime)) { uri ->
         if(uri!=null) scope.launch { busy=true; message=saveReport(ctx,uri,report,Format.EXCEL); busy=false }
     }
+    val chartBlue = Blue
+    val chartGreen = Green
+    val chartLine = Line
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         BrandHeader()
         SkylineHeader("Reports & Analytics", report.label)
@@ -59,7 +65,7 @@ fun ReportsScreen(store: Store) {
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             TextButton({monthKey=(if(yearView)month.minusYears(1) else month.minusMonths(1)).toString()}) { Text("Previous") }
-            Text(report.label, style=MaterialTheme.typography.titleMedium)
+            Text(report.label, Modifier.weight(1f), textAlign = TextAlign.Center, style=MaterialTheme.typography.titleMedium)
             TextButton({monthKey=(if(yearView)month.plusYears(1) else month.plusMonths(1)).toString()},enabled=if(yearView) month.year<today.year else month<YearMonth.from(today)) { Text("Next") }
         }
         Section("Attendance summary") {
@@ -69,10 +75,10 @@ fun ReportsScreen(store: Store) {
                     Canvas(Modifier.fillMaxSize()) {
                         val inset = 7.dp.toPx()
                         val ring = Size(size.width - 2 * inset, size.height - 2 * inset)
-                        drawArc(Line, -90f, 360f, false, Offset(inset,inset), ring, style=Stroke(inset))
+                        drawArc(chartLine, -90f, 360f, false, Offset(inset,inset), ring, style=Stroke(inset))
                         val sweep = ((pct ?: 0.0) * 3.6).toFloat().coerceIn(0f, 360f)
-                        drawArc(Green, -90f, sweep * .72f, false, Offset(inset,inset), ring, style=Stroke(inset))
-                        drawArc(Blue, -90f + sweep * .72f, sweep * .28f, false, Offset(inset,inset), ring, style=Stroke(inset))
+                        drawArc(chartGreen, -90f, sweep * .72f, false, Offset(inset,inset), ring, style=Stroke(inset))
+                        drawArc(chartBlue, -90f + sweep * .72f, sweep * .28f, false, Offset(inset,inset), ring, style=Stroke(inset))
                     }
                     Text(pct?.let { String.format(Locale.getDefault(), "%.0f%%", it) } ?: "—",
                         style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
@@ -104,21 +110,26 @@ fun ReportsScreen(store: Store) {
             val points = trends.mapNotNull { (label, value) -> value.percentage?.let { label to it } }
             if (points.isEmpty()) Text("Attendance will appear after the first scheduled day.", color = Muted)
             else {
-                Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+                val trendDescription = points.joinToString("; ") { (label, value) ->
+                    "$label: ${String.format(Locale.getDefault(), "%.0f%%", value)}"
+                }
+                Canvas(Modifier.fillMaxWidth().height(110.dp).semantics {
+                    contentDescription = "Attendance trend: $trendDescription"
+                }) {
                     val inset = 7.dp.toPx()
                     val step = (size.width - 2 * inset) / (points.size - 1).coerceAtLeast(1)
                     fun point(i: Int) = Offset(inset + i * step,
                         inset + (size.height - 2 * inset) * (1f - (points[i].second / 100.0).toFloat().coerceIn(0f, 1f)))
                     repeat(5) {
                         val y = inset + (size.height - 2 * inset) * it / 4f
-                        drawLine(Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                        drawLine(chartLine, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
                     }
                     val path = Path().apply {
                         moveTo(point(0).x, point(0).y)
                         for (i in 1 until points.size) lineTo(point(i).x, point(i).y)
                     }
-                    drawPath(path, Blue, style = Stroke(2.dp.toPx()))
-                    points.indices.forEach { drawCircle(Blue, 3.dp.toPx(), point(it)) }
+                    drawPath(path, chartBlue, style = Stroke(2.dp.toPx()))
+                    points.indices.forEach { drawCircle(chartBlue, 3.dp.toPx(), point(it)) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(points.first().first, color = Muted)

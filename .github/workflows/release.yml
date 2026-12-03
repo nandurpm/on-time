@@ -82,6 +82,47 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ON-TIME.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify ON-TIME.apk
           sha256sum ON-TIME.apk > ON-TIME.apk.sha256
+      - name: Verify compatibility with the last published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! previous_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" 2>"$RUNNER_TEMP/ontime-latest-error"); then
+            if grep -q 'HTTP 404' "$RUNNER_TEMP/ontime-latest-error"; then
+              echo "No previous public stable release to compare."
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/ontime-latest-error" >&2
+            exit 1
+          fi
+          previous_url=$(jq -er '.assets[] | select(.name == "ON-TIME.apk") | .browser_download_url' <<< "$previous_json")
+          [[ "$previous_url" == "https://github.com/$GITHUB_REPOSITORY/releases/download/"*"/ON-TIME.apk" ]] || {
+            echo '::error::Unexpected previous APK download URL'; exit 1;
+          }
+          previous_apk=$(mktemp --suffix=.apk)
+          trap 'rm -f "$previous_apk"' EXIT
+          curl --fail --silent --show-error --max-time 90 --location --proto '=https' --proto-redir '=https' "$previous_url" -o "$previous_apk"
+          sdk_bin="$ANDROID_HOME/build-tools/35.0.0"
+          signing_digests() {
+            "$sdk_bin/apksigner" verify --print-certs "$1" |
+              sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' | sort -u
+          }
+          old_signers=$(signing_digests "$previous_apk")
+          new_signers=$(signing_digests ON-TIME.apk)
+          [[ -n "$old_signers" && "$old_signers" == "$new_signers" ]] || {
+            echo '::error::APK signing certificate changed from the previous release'; exit 1;
+          }
+          apk_version() {
+            "$sdk_bin/aapt" dump badging "$1" |
+              sed -n "s/^package: name='dev.ontime' versionCode='\([0-9]*\)'.*/\1/p"
+          }
+          old_code=$(apk_version "$previous_apk")
+          new_code=$(apk_version ON-TIME.apk)
+          [[ "$old_code" =~ ^[0-9]+$ && "$new_code" =~ ^[0-9]+$ ]] &&
+            (( new_code > old_code )) || {
+              echo '::error::APK version code is not newer than the previous release'; exit 1;
+            }
+          echo "Previous and new APK signing certificates match. Version code: $old_code → $new_code."
       - name: Keep signed candidate as workflow artifact
         if: github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@v4
