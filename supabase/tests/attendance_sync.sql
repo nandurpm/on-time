@@ -1,0 +1,52 @@
+-- Run against the dedicated test project as a database administrator.
+-- Use a transaction and synthetic identities so no test records remain.
+begin;
+insert into auth.users (id, aud, role, email) values
+  ('789011e4-caa1-4bfd-b097-76c11abe44b1', 'authenticated', 'authenticated', 'ontime-test-a@example.invalid'),
+  ('789011e4-caa1-4bfd-b097-76c11abe44b2', 'authenticated', 'authenticated', 'ontime-test-b@example.invalid');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '789011e4-caa1-4bfd-b097-76c11abe44b1', true);
+do $$
+declare
+  payload jsonb := '{"date":"2027-01-04","inAt":1799030700000}';
+  current_revision bigint;
+  attempt jsonb;
+  action_at bigint := (extract(epoch from now()) * 1000)::bigint;
+  action_month text := to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM');
+begin
+  attempt := public.ontime_write('c92f9c66-0524-40b6-aa28-d7c65d4dcaba', 'day', '2027-01-04', 0, payload);
+  assert attempt->>'issue' is null, 'Initial punch failed';
+  current_revision := (attempt->>'revision')::bigint;
+  assert public.ontime_write('c92f9c66-0524-40b6-aa28-d7c65d4dcaba', 'day', '2027-01-04', 0, payload) = attempt,
+    'Retry returned a different result';
+  assert (select count(*) from public.attendance_changes) = 1, 'Retry duplicated the event';
+  attempt := public.ontime_write(gen_random_uuid(), 'day', '2027-01-04', 0, payload || '{"inAt":1799030760000}');
+  assert attempt->>'issue' = 'Another device changed this record', 'Expected stale edit to conflict';
+  assert (select body from public.attendance_records where kind='day') = payload, 'Conflict overwrote the punch';
+  assert (select count(*) from public.attendance_changes where issue is not null) = 1, 'Proposal was lost';
+
+  for edit in 1..4 loop
+    declare correction_id uuid := gen_random_uuid();
+    begin
+      payload := payload || jsonb_build_object('inAt', 1799030700000 + edit * 60000);
+      attempt := public.ontime_write(correction_id, 'correction', correction_id::text, current_revision,
+        jsonb_build_object('date', '2027-01-04', 'day', payload, 'at', action_at,
+          'actionMonth', action_month, 'reason', 'Synthetic attendance test'));
+      if edit < 4 then
+        assert attempt->>'issue' is null, 'Eligible correction was rejected';
+        current_revision := (attempt->>'revision')::bigint;
+      else
+        assert attempt->>'issue' = 'Monthly correction limit reached', 'Fourth correction was accepted';
+      end if;
+    end;
+  end loop;
+  assert (select count(*) from public.attendance_records where kind='correction') = 3, 'Correction count mismatch';
+end $$;
+select set_config('request.jwt.claim.sub', '789011e4-caa1-4bfd-b097-76c11abe44b2', true);
+do $$
+begin
+  assert (select count(*) from public.attendance_records) = 0, 'Other user could read attendance';
+  assert (select count(*) from public.attendance_changes) = 0, 'Other user could read audit history';
+end $$;
+select 'passed: isolation, retry, conflict preservation and correction quota' as result;
+rollback;

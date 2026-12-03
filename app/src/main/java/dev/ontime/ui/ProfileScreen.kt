@@ -1,0 +1,541 @@
+package dev.ontime.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
+import dev.ontime.cloud.Cloud
+import dev.ontime.data.*
+import dev.ontime.device.DeviceSettings
+import dev.ontime.device.Reminders
+import java.time.*
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class PolicyField(val key: String, val label: String, val default: String)
+
+private val timings =
+    listOf(
+        PolicyField("weekdayStart", "Weekday start", "08:15"),
+        PolicyField("weekdayEnd", "Weekday end", "17:00"),
+        PolicyField("saturdayStart", "Saturday start", "08:15"),
+        PolicyField("saturdayEnd", "Saturday end", "15:30"),
+        PolicyField("weekdayEarly", "Weekday half-day cutoff", "14:00"),
+        PolicyField("saturdayEarly", "Saturday half-day cutoff", "12:45"),
+        PolicyField("latestStart", "Last Punch In", "12:30"),
+        PolicyField("secondShiftStart", "Special shift arrival", "11:30"),
+        PolicyField("secondShiftEnd", "Special shift departure after", "16:00"),
+        PolicyField("saturdayOtStart", "Saturday OT start (provisional)", "15:30"),
+    )
+private val quantities =
+    listOf(
+        PolicyField("firstGraceMinutes", "First late window (minutes)", "5"),
+        PolicyField("secondGraceMinutes", "Second late window (minutes)", "15"),
+        PolicyField("firstLimit", "First monthly allowance count", "3"),
+        PolicyField("secondLimit", "Second monthly allowance count", "3"),
+        PolicyField("annualCL", "Annual casual leave (days)", "15"),
+        PolicyField("weekdayOtMinimum", "Minimum weekday OT (minutes)", "60"),
+        PolicyField("saturdayOtMinimum", "Minimum Saturday OT (provisional, minutes)", "60"),
+        PolicyField("breakMinutes", "Unpaid break (minutes)", "0"),
+        PolicyField("coffMinutesPerDay", "Working minutes for one C-OFF day", ""),
+    )
+
+@Composable
+fun ProfileScreen(
+    activity: FragmentActivity,
+    store: Store,
+    settings: Map<String, String>,
+    run: RunAction,
+) {
+    val profile by store.profile.collectAsState(initial = Profile())
+    val holidays by store.holidays.collectAsState(initial = emptyList())
+    val cloudState by
+        remember(activity) { Cloud.status(activity) }.collectAsState(initial = "Local storage")
+    var section by rememberSaveable { mutableStateOf("") }
+    var edit by remember { mutableStateOf<PolicyField?>(null) }
+    var addHoliday by remember { mutableStateOf(false) }
+    var delete by remember { mutableStateOf(false) }
+    var holidayDate by remember { mutableStateOf("") }
+    var holidayName by remember { mutableStateOf("") }
+    var greeting by remember { mutableStateOf("") }
+    val conflicts by store.conflicts.collectAsState(initial = emptyList())
+    val archived by store.archived.collectAsState(initial = emptyList())
+    var conflictStream by remember { mutableStateOf<String?>(null) }
+    val sections =
+        listOf(
+            "Personal details",
+            "Work schedule & rules",
+            "Work calendar",
+            "Device settings",
+            "Cloud account",
+            "Backup & restore",
+        )
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { PageTitle("Profile & settings") }
+        item {
+            Section(profile.name.ifBlank { "Personal profile" }) {
+                Text(
+                    listOf(profile.company, profile.designation)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                        .ifBlank { "Personal attendance reference" },
+                    color = Muted,
+                )
+            }
+        }
+        sections.forEach { title ->
+            item {
+                Section(title) {
+                    TextButton(onClick = { section = if (section == title) "" else title }) {
+                        Text(if (section == title) "Close" else "Manage")
+                    }
+                    if (section == title)
+                        when (title) {
+                            "Personal details" -> ProfileEditor(profile, store, run)
+                            "Work schedule & rules" -> {
+                                (timings +
+                                        quantities +
+                                        PolicyField("timezone", "Time zone", "Asia/Kolkata"))
+                                    .forEach { field ->
+                                        TextButton(onClick = { edit = field }) {
+                                            Detail(
+                                                field.label,
+                                                (settings[field.key] ?: field.default).ifEmpty {
+                                                    "Unset"
+                                                },
+                                            )
+                                        }
+                                    }
+                                val enabledDays =
+                                    (settings["workingDays"] ?: "1,2,3,4,5,6")
+                                        .split(",")
+                                        .mapNotNull { it.toIntOrNull() }
+                                        .toSet()
+                                DayOfWeek.values().forEach { day ->
+                                    Toggle(
+                                        day.getDisplayName(
+                                            java.time.format.TextStyle.FULL,
+                                            Locale.ENGLISH,
+                                        ),
+                                        day.value in enabledDays,
+                                    ) { on ->
+                                        val days =
+                                            if (on) enabledDays + day.value
+                                            else enabledDays - day.value
+                                        run("") {
+                                            store.setting(
+                                                "workingDays",
+                                                days.sorted().joinToString(","),
+                                            )
+                                            Reminders.schedule(activity)
+                                        }
+                                    }
+                                }
+                                Toggle(
+                                    "Enable special second shift",
+                                    settings["secondShiftEnabled"]?.toBooleanStrictOrNull() ?: true,
+                                ) {
+                                    run("") { store.setting("secondShiftEnabled", it.toString()) }
+                                }
+                                Toggle(
+                                    "Include paid leave in attendance percentage",
+                                    settings["includePaidLeave"] == "true",
+                                ) {
+                                    run("") { store.setting("includePaidLeave", it.toString()) }
+                                }
+                            }
+                            "Work calendar" -> {
+                                CalendarImport(store, run)
+                                OutlinedButton(
+                                    onClick = {
+                                        holidayDate = ""
+                                        holidayName = ""
+                                        greeting = ""
+                                        addHoliday = true
+                                    }
+                                ) {
+                                    Text("Add holiday")
+                                }
+                                holidays
+                                    .sortedBy { it.date }
+                                    .forEach { h ->
+                                        Row(Modifier.fillMaxWidth()) {
+                                            TextButton(
+                                                onClick = {
+                                                    holidayDate = h.date
+                                                    holidayName = h.name
+                                                    greeting = h.greeting
+                                                    addHoliday = true
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Text("${h.date}  ·  ${h.name}")
+                                            }
+                                            Switch(
+                                                h.enabled,
+                                                onCheckedChange = { value ->
+                                                    run("") {
+                                                        store.setHoliday(
+                                                            h.date,
+                                                            h.name,
+                                                            h.greeting,
+                                                            value,
+                                                        )
+                                                        Reminders.schedule(activity)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                            }
+                            "Device settings" -> DeviceSettings()
+                            "Backup & restore" -> BackupControls(store, run)
+                            "Cloud account" -> {
+                                conflicts.forEach { conflict ->
+                                    Text("Concurrent changes · ${conflict.key}")
+                                    if (conflict.kind == "day" || conflict.kind == "correction") {
+                                        val remote =
+                                            runCatching { org.json.JSONObject(conflict.payload) }
+                                                .getOrNull()
+                                        Text(
+                                            "Cloud record · ${remote?.optString("date") ?: conflict.key}"
+                                        )
+                                        remote
+                                            ?.optLong("inAt")
+                                            ?.takeIf { it > 0 }
+                                            ?.let { stamp ->
+                                                Text(
+                                                    "Cloud Punch In · ${Instant.ofEpochMilli(stamp)}"
+                                                )
+                                            }
+                                    }
+                                    OutlinedButton(onClick = { conflictStream = conflict.stream }) {
+                                        Text("Review cloud copy")
+                                    }
+                                }
+                                if (archived.isNotEmpty()) {
+                                    Text("Archived local edits")
+                                    archived.forEach {
+                                        Text(
+                                            "${it.stream} · ${Instant.ofEpochMilli(it.archivedAt)}"
+                                        )
+                                        Text(it.payload, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                val email = Cloud.email(activity)
+                                Text(email ?: "Local profile", color = Ink)
+                                Text(cloudState, color = Muted)
+                                if (email == null)
+                                    Button(onClick = { run("") { Cloud.signIn(activity) } }) {
+                                        Text("Connect Google")
+                                    }
+                                else {
+                                    Button(
+                                        onClick = { run("Sync requested") { Cloud.sync(activity) } }
+                                    ) {
+                                        Text("Sync now")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { run("") { Cloud.signOut(activity) } }
+                                    ) {
+                                        Text("Sign out")
+                                    }
+                                    TextButton(onClick = { delete = true }) {
+                                        Text(
+                                            "Delete cloud account",
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+    edit?.let { field ->
+        var value by remember(field) { mutableStateOf(settings[field.key] ?: field.default) }
+        var error by remember(field) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { edit = null },
+            title = { Text(field.label) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value,
+                        { value = it },
+                        singleLine = true,
+                        label = { Text(if (field in timings) "Time (HH:mm)" else field.label) },
+                    )
+                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val normalized =
+                            runCatching {
+                                    when {
+                                        field.key == "coffMinutesPerDay" && value.isBlank() -> ""
+                                        field.key == "annualCL" ->
+                                            value
+                                                .trim()
+                                                .toDouble()
+                                                .also { require(it.isFinite() && it >= 0) }
+                                                .toString()
+                                        field.key == "timezone" -> ZoneId.of(value.trim()).id
+                                        field in timings ->
+                                            LocalTime.parse(value.trim())
+                                                .format(
+                                                    java.time.format.DateTimeFormatter.ofPattern(
+                                                        "HH:mm"
+                                                    )
+                                                )
+                                        else ->
+                                            value
+                                                .trim()
+                                                .toInt()
+                                                .also { require(it >= 0) }
+                                                .toString()
+                                    }
+                                }
+                                .getOrNull()
+                        if (normalized == null) error = "Enter a valid value."
+                        else
+                            run("Setting saved") {
+                                store.setting(field.key, normalized)
+                                Reminders.schedule(activity)
+                                edit = null
+                            }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = { TextButton(onClick = { edit = null }) { Text("Cancel") } },
+        )
+    }
+    if (addHoliday) {
+        val valid =
+            runCatching { LocalDate.parse(holidayDate) }.isSuccess && holidayName.isNotBlank()
+        AlertDialog(
+            onDismissRequest = { addHoliday = false },
+            title = { Text("Calendar holiday") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        holidayDate,
+                        { holidayDate = it },
+                        label = { Text("Date (YYYY-MM-DD)") },
+                    )
+                    OutlinedTextField(
+                        holidayName,
+                        { holidayName = it },
+                        label = { Text("Holiday name") },
+                    )
+                    OutlinedTextField(
+                        greeting,
+                        { greeting = it },
+                        label = { Text("Tamil greeting (optional)") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid,
+                    onClick = {
+                        run("Holiday saved") {
+                            store.setHoliday(holidayDate, holidayName.trim(), greeting.trim(), true)
+                            Reminders.schedule(activity)
+                            addHoliday = false
+                        }
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = { TextButton(onClick = { addHoliday = false }) { Text("Cancel") } },
+        )
+    }
+    conflictStream?.let { stream ->
+        AlertDialog(
+            onDismissRequest = { conflictStream = null },
+            title = { Text("Use cloud copy?") },
+            text = {
+                Text(
+                    "The cloud copy replaces this local record. Your pending local edits will be archived for review."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        run("Cloud copy applied") {
+                            store.acceptRemote(stream)
+                            conflictStream = null
+                        }
+                    }
+                ) {
+                    Text("Apply and archive")
+                }
+            },
+            dismissButton = { TextButton(onClick = { conflictStream = null }) { Text("Cancel") } },
+        )
+    }
+    if (delete)
+        AlertDialog(
+            onDismissRequest = { delete = false },
+            title = { Text("Delete cloud account?") },
+            text = {
+                Text(
+                    "This permanently deletes the signed-in account and its cloud attendance records. Attendance history stays on this device. Your Google account is unaffected."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        run("Cloud account deleted") {
+                            Cloud.deleteAccount(activity)
+                            delete = false
+                        }
+                    }
+                ) {
+                    Text("Delete account")
+                }
+            },
+            dismissButton = { TextButton(onClick = { delete = false }) { Text("Cancel") } },
+        )
+}
+
+@Composable
+private fun ProfileEditor(profile: Profile, store: Store, run: RunAction) {
+    var form by remember(profile) { mutableStateOf(profile) }
+    val context = LocalContext.current
+    val photo =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null)
+                run("") {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                    form = form.copy(photo = uri.toString())
+                }
+        }
+    if (form.photo.isNotBlank()) ProfilePhoto(form.photo)
+    TextButton(onClick = { photo.launch(arrayOf("image/*")) }) { Text("Choose profile photograph") }
+    if (form.photo.isNotBlank())
+        TextButton(onClick = { form = form.copy(photo = "") }) { Text("Remove photograph") }
+    OutlinedTextField(
+        form.name,
+        { form = form.copy(name = it) },
+        label = { Text("Employee name") },
+        singleLine = true,
+    )
+    OutlinedTextField(
+        form.phone,
+        { form = form.copy(phone = it) },
+        label = { Text("Phone number") },
+        singleLine = true,
+    )
+    OutlinedTextField(
+        form.company,
+        { form = form.copy(company = it) },
+        label = { Text("Company") },
+        singleLine = true,
+    )
+    OutlinedTextField(
+        form.employeeId,
+        { form = form.copy(employeeId = it) },
+        label = { Text("Employee ID (optional)") },
+        singleLine = true,
+    )
+    OutlinedTextField(
+        form.designation,
+        { form = form.copy(designation = it) },
+        label = { Text("Designation (optional)") },
+        singleLine = true,
+    )
+    Button(onClick = { run("Profile saved") { store.saveProfile(form) } }) { Text("Save profile") }
+}
+
+@Composable
+private fun BackupControls(store: Store, run: RunAction) {
+    val context = LocalContext.current
+    var restoreUri by remember { mutableStateOf<Uri?>(null) }
+    val save =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/json")
+        ) { uri ->
+            if (uri != null)
+                run("Backup saved") {
+                    val data = store.backup()
+                    withContext(Dispatchers.IO) {
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt"))
+                            .bufferedWriter()
+                            .use { it.write(data) }
+                    }
+                }
+        }
+    val open =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+            restoreUri = it
+        }
+    Text(
+        "Backups include personal attendance records and any saved punch locations. Choose a private destination."
+    )
+    OutlinedButton(onClick = { save.launch("ON-TIME-backup-${LocalDate.now()}.json") }) {
+        Text("Save backup")
+    }
+    OutlinedButton(
+        onClick = {
+            open.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+        }
+    ) {
+        Text("Restore from backup")
+    }
+    restoreUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { restoreUri = null },
+            title = { Text("Restore backup?") },
+            text = {
+                Text(
+                    "Restore to a fresh local profile. A cloud-linked backup must use its original account."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        run("Backup restored") {
+                            val data =
+                                withContext(Dispatchers.IO) {
+                                    requireNotNull(context.contentResolver.openInputStream(uri))
+                                        .bufferedReader()
+                                        .use { it.readText() }
+                                }
+                            store.restore(data)
+                            restoreUri = null
+                            Reminders.schedule(context)
+                        }
+                    }
+                ) {
+                    Text("Restore")
+                }
+            },
+            dismissButton = { TextButton(onClick = { restoreUri = null }) { Text("Cancel") } },
+        )
+    }
+}

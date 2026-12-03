@@ -1,0 +1,254 @@
+package dev.ontime.cloud
+
+import android.app.Activity
+import android.os.Bundle
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.widget.Toast
+import androidx.work.*
+import dev.ontime.BuildConfig
+import dev.ontime.data.Store
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private const val CALLBACK = "dev.ontime://auth/callback"
+private const val KEY = "ontime.cloud.v1"
+private fun prefs(c: Context) = c.getSharedPreferences("cloud_state", Context.MODE_PRIVATE)
+private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
+private fun decode(value: String): ByteArray = Base64.decode(value, Base64.NO_WRAP or Base64.URL_SAFE)
+
+private object Vault {
+    @Synchronized private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(KEY, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+    }
+    fun put(c: Context, name: String, data: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val value = encode(cipher.iv) + "." + encode(cipher.doFinal(data.toByteArray(Charsets.UTF_8)))
+        check(prefs(c).edit().putString(name, value).commit()) { "Unable to store the session" }
+    }
+    fun get(c: Context, name: String): String? {
+        val value = prefs(c).getString(name, null) ?: return null
+        val parts = value.split('.', limit = 2)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, decode(parts[0])))
+        return String(cipher.doFinal(decode(parts[1])), Charsets.UTF_8)
+    }
+}
+
+internal class CloudError(val statusCode: Int): IOException("Cloud request failed (HTTP $statusCode)")
+private fun request(path: String, token: String? = null, post: JSONObject? = null): String {
+    val origin = BuildConfig.SUPABASE_URL.trimEnd('/')
+    require(origin.startsWith("https://") && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()) {
+        "Google sign-in needs the ON TIME Supabase configuration."
+    }
+    val http = URL(origin + path).openConnection() as HttpURLConnection
+    return try {
+        http.connectTimeout = 15000
+        http.readTimeout = 20000
+        http.instanceFollowRedirects = false
+        http.setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
+        token?.let { http.setRequestProperty("Authorization", "Bearer $it") }
+        if (post != null) {
+            http.requestMethod = "POST"
+            http.doOutput = true
+            http.setRequestProperty("Content-Type", "application/json")
+            http.outputStream.use { it.write(post.toString().toByteArray(Charsets.UTF_8)) }
+        }
+        if (http.responseCode !in 200..299) throw CloudError(http.responseCode)
+        http.inputStream.bufferedReader().use { it.readText() }
+    } finally { http.disconnect() }
+}
+
+object Cloud {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val lock = Mutex()
+    private val refreshLock = Mutex()
+    private val message = MutableStateFlow<String?>(null)
+    internal fun describe(c: Context, text: String) {
+        prefs(c).edit().putString("status",text).apply()
+        message.value = text
+    }
+    fun status(context: Context): Flow<String> = combine(
+        message, Store.get(context).pendingCount, Store.get(context).blockedCount
+    ) { live, pending, blocked ->
+        val base = live ?: prefs(context).getString("status", "Local only") ?: "Local only"
+        when {
+            blocked > 0 -> "$blocked conflict(s) need attention · $base"
+            pending > 0 -> "$pending pending · $base"
+            else -> base
+        }
+    }
+    fun email(context: Context): String? = prefs(context).getString("email", null)
+    fun signIn(context: Context) {
+        require(BuildConfig.SUPABASE_URL.startsWith("https://") && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()) {
+            "Configure the ON TIME Supabase project to enable Google sign-in."
+        }
+        val verifier = encode(ByteArray(48).also { SecureRandom().nextBytes(it) })
+        val challenge = encode(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
+        Vault.put(context, "pkce", verifier)
+        prefs(context).edit().putLong("pkce_at",System.currentTimeMillis()).apply()
+        val url = Uri.parse(BuildConfig.SUPABASE_URL.trimEnd('/') + "/auth/v1/authorize").buildUpon()
+            .appendQueryParameter("provider","google")
+            .appendQueryParameter("redirect_to",CALLBACK)
+            .appendQueryParameter("code_challenge",challenge)
+            .appendQueryParameter("code_challenge_method","s256").build()
+        context.startActivity(Intent(Intent.ACTION_VIEW,url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    internal suspend fun callback(c: Context, uri: Uri) = lock.withLock {
+        require(uri.scheme=="dev.ontime" && uri.host=="auth" && uri.path=="/callback") { "Invalid sign-in redirect" }
+        val code = requireNotNull(uri.getQueryParameter("code")) { "Google sign-in was cancelled or rejected." }
+        val verifier = requireNotNull(Vault.get(c,"pkce")) { "Start Google sign-in again." }
+        require(System.currentTimeMillis()-prefs(c).getLong("pkce_at",0) in 0..600000L) { "Sign-in expired. Try again." }
+        val session = JSONObject(request("/auth/v1/token?grant_type=pkce",post=JSONObject()
+            .put("auth_code",code).put("code_verifier",verifier)))
+        val user = session.getJSONObject("user")
+        Store.get(c).bindAccount(user.getString("id"))
+        saveSession(c,session)
+        prefs(c).edit().remove("pkce").remove("pkce_at").putString("email",user.optString("email")).apply()
+        describe(c,"Sync pending")
+        sync(c)
+    }
+    private fun saveSession(c: Context, s: JSONObject) {
+        val compact = JSONObject().put("access_token",s.getString("access_token"))
+            .put("refresh_token",s.getString("refresh_token"))
+            .put("user_id",s.getJSONObject("user").getString("id"))
+            .put("expires_at",s.optLong("expires_at",System.currentTimeMillis()/1000+s.getLong("expires_in")))
+        Vault.put(c,"session",compact.toString())
+    }
+    internal suspend fun access(c: Context): String? = refreshLock.withLock {
+        val s = Vault.get(c,"session")?.let(::JSONObject) ?: return@withLock null
+        require(s.getString("user_id")==Store.get(c).boundAccount()) { "Local profile belongs to a different account" }
+        if (s.getLong("expires_at")>System.currentTimeMillis()/1000+90) return@withLock s.getString("access_token")
+        val fresh = JSONObject(request("/auth/v1/token?grant_type=refresh_token",post=JSONObject().put("refresh_token",s.getString("refresh_token"))))
+        require(fresh.getJSONObject("user").getString("id")==s.getString("user_id")) { "Unexpected account change" }
+        saveSession(c,fresh)
+        fresh.getString("access_token")
+    }
+    fun signOut(context: Context) {
+        val c = context.applicationContext
+        scope.launch { lock.withLock {
+            val token = runCatching { Vault.get(c,"session")?.let(::JSONObject)?.getString("access_token") }.getOrNull()
+            prefs(c).edit().remove("session").remove("pkce").remove("email").commit()
+            WorkManager.getInstance(c).cancelUniqueWork("ontime-periodic")
+            val revoked = token == null || runCatching { request("/auth/v1/logout?scope=local",token,JSONObject()) }.isSuccess
+            describe(c,if(revoked) "Signed out · local records retained" else "Signed out locally · remote logout unavailable")
+        } }
+    }
+    suspend fun deleteAccount(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
+        val token = requireNotNull(access(context)) { "Sign in to delete your cloud account." }
+        request("/rest/v1/rpc/ontime_delete_account",token,JSONObject())
+        prefs(context).edit().clear().commit()
+        WorkManager.getInstance(context).cancelUniqueWork("ontime-periodic")
+        describe(context,"Cloud account deleted · local records retained")
+    } }
+    fun sync(context: Context) {
+        if (email(context)==null) return
+        val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val work = WorkManager.getInstance(context)
+        work.enqueueUniquePeriodicWork("ontime-periodic",ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<SyncWorker>(15,TimeUnit.MINUTES).setConstraints(net).build())
+        work.enqueueUniqueWork("ontime-now",ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(net)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build())
+    }
+}
+
+class AuthCallbackActivity: Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val c = applicationContext
+        val uri = intent.data
+        if (uri == null) { finish(); return }
+        CoroutineScope(Dispatchers.IO).launch {
+            val message = try {
+                Cloud.callback(c,uri)
+                "Google account connected"
+            } catch (e: Exception) {
+                val reason = e.localizedMessage ?: "Try again"
+                Cloud.describe(c,"Sign-in failed · $reason")
+                "Sign-in failed · $reason"
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(c,message,Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
+    }
+}
+
+class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWorker(c,params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        Cloud.lock.withLock {
+            try {
+                if (Cloud.access(c)==null) return@withLock Result.success()
+                val store = Store.get(c)
+                Cloud.describe(c,"Syncing")
+                var pending = store.pending()
+                while (pending.isNotEmpty()) {
+                    for (m in pending) {
+                        val payload = JSONObject().put("p_id",m.id).put("p_kind",m.kind).put("p_key",m.key)
+                            .put("p_base",m.baseRevision).put("p_body",JSONObject(m.payload))
+                        val reply = JSONObject(request("/rest/v1/rpc/ontime_write",Cloud.access(c),payload))
+                        if (!reply.isNull("issue")) store.block(m.id,reply.getString("issue"))
+                        else store.ack(m.id,reply.getLong("revision"))
+                    }
+                    pending = store.pending()
+                }
+                var cursor = prefs(c).getLong("cursor",0)
+                var conflict = false
+                do {
+                    val page = JSONArray(request("/rest/v1/attendance_changes?select=revision,kind,record_key,body&issue=is.null&revision=gt.$cursor&order=revision.asc&limit=100",Cloud.access(c)))
+                    for (i in 0 until page.length()) {
+                        val change = page.getJSONObject(i)
+                        val revision = change.getLong("revision")
+                        if (!store.applyRemote(change.getString("kind"),change.getString("record_key"),
+                                change.getJSONObject("body").toString(),revision)) {
+                            conflict = true
+                            break
+                        }
+                        cursor = revision
+                        prefs(c).edit().putLong("cursor",cursor).commit()
+                    }
+                } while (page.length()==100 && !conflict)
+                if (conflict) Cloud.describe(c,"Conflict needs attention")
+                else {
+                    prefs(c).edit().putLong("last_synced",System.currentTimeMillis()).apply()
+                    Cloud.describe(c,"Synced · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
+                }
+                Result.success()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Cloud.describe(c,"Sync failed · " + (e.localizedMessage ?: "Unknown error"))
+                if(e is IOException && (e !is CloudError || e.statusCode>=500 || e.statusCode==429)) Result.retry()
+                else Result.failure()
+            }
+        }
+    }
+}

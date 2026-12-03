@@ -1,0 +1,164 @@
+package dev.ontime.domain
+
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+
+enum class DayStatus { BLOCKED, OPEN, FULL_DAY, HALF_DAY, EXTRA_WORK }
+enum class Allowance { FIRST, SECOND }
+enum class Permission(val minutes: Int) { ONE_HOUR(60), TWO_HOURS(120) }
+enum class ExtraWork { OT, C_OFF }
+
+data class AttendancePolicy(
+    val start: LocalTime = LocalTime.of(8, 15),
+    val weekdayEnd: LocalTime = LocalTime.of(17, 0),
+    val saturdayEnd: LocalTime = LocalTime.of(15, 30),
+    val weekdayEarly: LocalTime = LocalTime.of(14, 0),
+    val saturdayEarly: LocalTime = LocalTime.of(12, 45),
+    val firstGraceMinutes: Int = 5,
+    val secondGraceMinutes: Int = 15,
+    val firstLimit: Int = 3,
+    val secondLimit: Int = 3,
+    val latestStart: LocalTime = LocalTime.of(12, 30),
+    val secondShiftStart: LocalTime = LocalTime.of(11, 30),
+    val secondShiftEnd: LocalTime = LocalTime.of(16, 0),
+    val secondShiftEnabled: Boolean = true,
+    val saturdayOtStart: LocalTime = LocalTime.of(15, 30),
+    val saturdayOtMinimum: Int = 60,
+    val weekdayOtMinimum: Int = 60,
+    val breakMinutes: Int = 0,
+    val workingDays: Set<DayOfWeek> = DayOfWeek.values().toSet() - DayOfWeek.SUNDAY
+) {
+    init {
+        require(firstGraceMinutes in 0..secondGraceMinutes && secondGraceMinutes <= 1440)
+        require(listOf(firstLimit, secondLimit, saturdayOtMinimum, weekdayOtMinimum, breakMinutes).all { it >= 0 })
+    }
+
+    fun end(date: LocalDate) = if (date.dayOfWeek == DayOfWeek.SATURDAY) saturdayEnd else weekdayEnd
+}
+
+data class MonthlyUsage(
+    val first: Int = 0, val second: Int = 0,
+    val oneHour: Boolean = false, val twoHours: Boolean = false, val corrections: Int = 0
+) {
+    fun withDay(day: DayResult) = copy(
+        first = first + if (day.allowance == Allowance.FIRST) 1 else 0,
+        second = second + if (day.allowance == Allowance.SECOND) 1 else 0,
+        oneHour = oneHour || day.permission == Permission.ONE_HOUR,
+        twoHours = twoHours || day.permission == Permission.TWO_HOURS
+    )
+}
+
+data class DayResult(
+    val status: DayStatus,
+    val late: Boolean = false,
+    val workedMinutes: Long = 0,
+    val overtimeMinutes: Long = 0,
+    val allowance: Allowance? = null,
+    val permission: Permission? = null,
+    val secondShift: Boolean = false,
+    val extra: ExtraWork? = null
+) {
+    val units: Double get() = when (status) {
+        DayStatus.FULL_DAY -> 1.0
+        DayStatus.HALF_DAY -> 0.5
+        else -> 0.0
+    }
+}
+
+object AttendanceEngine {
+    fun eligiblePermissions(date: LocalDate, at: LocalTime, used: MonthlyUsage, policy: AttendancePolicy): List<Permission> {
+        val shortfall = Duration.between(at, policy.end(date))
+        if (shortfall.isNegative || shortfall.isZero) return emptyList()
+        return Permission.values().filter {
+            shortfall <= Duration.ofMinutes(it.minutes.toLong()) &&
+                !(if (it == Permission.ONE_HOUR) used.oneHour else used.twoHours)
+        }
+    }
+
+    fun evaluate(
+        date: LocalDate, start: LocalTime, end: LocalTime?,
+        used: MonthlyUsage = MonthlyUsage(), policy: AttendancePolicy = AttendancePolicy(),
+        holiday: Boolean = false, permission: Permission? = null, extra: ExtraWork? = null
+    ): DayResult {
+        require(end == null || end >= start) { "Punch Out must follow Punch In." }
+        val arrival = start.truncatedTo(ChronoUnit.MINUTES)
+        if (arrival > policy.latestStart) return DayResult(DayStatus.BLOCKED)
+        val worked = end?.let { (Duration.between(start, it).toMinutes() - policy.breakMinutes).coerceAtLeast(0) } ?: 0
+        if (holiday || date.dayOfWeek !in policy.workingDays) {
+            return if (end == null) DayResult(DayStatus.OPEN) else DayResult(
+                DayStatus.EXTRA_WORK, workedMinutes = worked,
+                overtimeMinutes = if (extra == ExtraWork.OT) worked else 0, extra = extra
+            )
+        }
+        val lateBy = Duration.between(policy.start, arrival).toMinutes()
+        val late = lateBy > 0
+        val allowance = when {
+            !late -> null
+            lateBy <= policy.firstGraceMinutes && used.first < policy.firstLimit -> Allowance.FIRST
+            lateBy <= policy.secondGraceMinutes && used.second < policy.secondLimit -> Allowance.SECOND
+            else -> null
+        }
+        val secondShift = policy.secondShiftEnabled && arrival == policy.secondShiftStart
+        if (end == null) return DayResult(DayStatus.OPEN, late, allowance = allowance, secondShift = secondShift)
+        val applied = permission?.also {
+            require(it in eligiblePermissions(date, end, used, policy)) { "Permission unavailable for this departure." }
+        }
+        val saturday = date.dayOfWeek == DayOfWeek.SATURDAY
+        val cutoff = if (saturday) policy.saturdayEarly else policy.weekdayEarly
+        val present = if (secondShift) end > policy.secondShiftEnd
+            else (!late || allowance != null) && (end >= cutoff || applied != null)
+        val otFrom = maxOf(start, if (saturday) policy.saturdayOtStart else policy.weekdayEnd)
+        val ot = Duration.between(otFrom, end).toMinutes().coerceAtLeast(0)
+        val minimum = if (saturday) policy.saturdayOtMinimum else policy.weekdayOtMinimum
+        return DayResult(if (present) DayStatus.FULL_DAY else DayStatus.HALF_DAY, late, worked,
+            if (ot >= minimum) ot else 0, allowance, applied, secondShift)
+    }
+
+    fun usageBefore(date: LocalDate, history: Map<LocalDate, DayResult>): MonthlyUsage =
+        history.filterKeys { it < date && YearMonth.from(it) == YearMonth.from(date) }
+            .values.fold(MonthlyUsage()) { used, day -> used.withDay(day) }
+}
+
+enum class LeaveKind { CL, C_OFF, LOP }
+data class LeaveEntry(val date: LocalDate, val kind: LeaveKind, val days: Double) {
+    init { require(days == 0.5 || days == 1.0) }
+}
+
+data class CompCredit(val earned: LocalDate, val days: Double, val validThrough: LocalDate? = null) {
+    init { require(days.isFinite() && days > 0 && (validThrough == null || validThrough >= earned)) }
+}
+
+object LeaveLedger {
+    fun casualRemaining(date: LocalDate, entries: List<LeaveEntry>, annual: Double = 15.0): Double =
+        annual - entries.filter { it.kind == LeaveKind.CL && it.date.year == date.year && it.date <= date }.sumOf { it.days }
+
+    /** Apply debits to eligible credits in earliest-expiry order at the time of use. */
+    fun compRemaining(date: LocalDate, credits: List<CompCredit>, entries: List<LeaveEntry>): Double {
+        val ordered = credits.sortedWith(compareBy({ it.validThrough ?: LocalDate.MAX }, { it.earned }))
+        val balance = ordered.map { it.days }.toMutableList()
+        fun eligible(i: Int, day: LocalDate) = ordered[i].earned <= day && (ordered[i].validThrough ?: LocalDate.MAX) >= day
+        for (entry in entries.filter { it.kind == LeaveKind.C_OFF && it.date <= date }.sortedBy { it.date }) {
+            var debit = entry.days
+            for (i in ordered.indices.filter { eligible(it, entry.date) }) {
+                val amount = minOf(debit, balance[i])
+                balance[i] -= amount
+                debit -= amount
+            }
+            require(debit <= 1e-9) { "C-OFF balance insufficient on ${entry.date}." }
+        }
+        return ordered.indices.filter { eligible(it, date) }.sumOf { balance[it] }
+    }
+}
+
+object CorrectionPolicy {
+    fun validate(date: LocalDate, reason: String, existingActionDates: List<LocalDate>, limit: Int = 3) {
+        require(reason.isNotBlank()) { "Enter a correction reason." }
+        require(existingActionDates.count { YearMonth.from(it) == YearMonth.from(date) } < limit) {
+            "Monthly correction limit reached."
+        }
+    }
+}
