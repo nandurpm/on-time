@@ -26,6 +26,16 @@ class ReportTest {
         assertEquals(14.5,r.clRemaining,0.001)
         assertEquals(2.0/3*100,report(true).percentage!!,0.001)
     }
+    @Test fun correctedPunchesUseTheSavedWorkTimezone() {
+        val row = Day(start.toString(),zone="Asia/Kolkata")
+        val initial = java.time.Instant.parse("2026-11-02T02:45:00Z").toEpochMilli()
+        val correction = Correction("correction",row.date,initial,initial,null,initial+60_000,null,"Adjusted","2026-11")
+        val data = Ledger(listOf(row),Profile(),emptyList(),emptyList(),listOf(correction),mapOf("timezone" to "UTC"))
+        val sheet = PeriodReport(data,start,start.plusDays(6),start).sheets().getValue("Corrections History")[1]
+        assertEquals("08:15",sheet[2])
+        assertEquals("08:16",sheet[4])
+    }
+
     @Test fun workbookContainsFiveValidWorksheetsAndEscapesUserText() {
         val stream=ByteArrayOutputStream()
         Workbook.write(report(false).sheets(),stream)

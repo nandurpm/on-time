@@ -87,6 +87,40 @@ class StoreTest {
         Assert.assertEquals(0.0, compOffRemaining(date, store.days.first(), store.leave.first()), 0.0)
     }
 
+    @Test fun correctionToShiftEndReleasesUnneededPermission() = runBlocking {
+        store.punchIn()
+        current = current.withHour(16).withMinute(23)
+        store.punchOut(permissionMinutes = 60)
+        val before = store.days.first().single()
+        Assert.assertEquals(60,before.permissionMinutes)
+        Assert.assertEquals("FULL_DAY",before.status)
+        current = current.withHour(17).withMinute(30)
+        store.correct(before.date,requireNotNull(before.inAt),epoch(current.withMinute(0)),"Corrected departure")
+        val after = store.days.first().single()
+        Assert.assertEquals(0,after.permissionMinutes)
+        Assert.assertEquals("FULL_DAY",after.status)
+        Assert.assertEquals(1,store.corrections.first().size)
+    }
+
+    @Test fun verificationAtShiftEndDoesNotUsePreviouslySelectedPermission() = runBlocking {
+        store.punchIn()
+        current = current.withHour(17).withMinute(0)
+        store.punchOut(permissionMinutes = 60)
+        val row = store.days.first().single()
+        Assert.assertEquals(0,row.permissionMinutes)
+        Assert.assertEquals("FULL_DAY",row.status)
+    }
+
+    @Test fun correctionCannotCreatePunchOnFullDayLeave() = runBlocking {
+        val day = current.toLocalDate().minusDays(1)
+        store.recordLeave(day.toString(),"CL",2)
+        val result = runCatching { store.correct(day.toString(),epoch(day.atTime(8,15)),epoch(day.atTime(17,0)),"Overlap") }
+        Assert.assertTrue(result.exceptionOrNull()?.message?.contains("overlap")==true)
+        Assert.assertTrue(store.days.first().isEmpty())
+        Assert.assertTrue(store.corrections.first().isEmpty())
+        Assert.assertEquals(1,store.pendingCount.first())
+    }
+
     @Test fun failedOrFutureCorrectionsRollBackAndLimitIsAtomic() = runBlocking {
         val start=LocalDateTime.parse("2026-12-02T08:14")
         val end=start.withHour(17)

@@ -114,6 +114,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val quotaLabel = "$correctionsRemaining of ${CorrectionQuota.limit} remaining"
     val quotaMonthName = quotaMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
     val rec = byDate[selected]
+    val recordedZone = rec?.let { ZoneId.of(it.zone) } ?: zone
     val recordedLeave = leaveMap[selected].orEmpty()
     val halfDayWorked = rec?.status == "HALF_DAY"
     val canRecordLeave = recordedLeave.isEmpty() && (rec == null || halfDayWorked)
@@ -234,8 +235,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         item {
             Section(chosen.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))) {
                 StatusPill(label(chosen), tint(chosen) ?: Blue)
-                Detail("Punch In", displayTime(rec?.inAt, zone))
-                Detail("Punch Out", displayTime(rec?.outAt, zone))
+                Detail("Punch In", displayTime(rec?.inAt, recordedZone))
+                Detail("Punch Out", displayTime(rec?.outAt, recordedZone))
                 rec?.let {
                     Detail("Working duration", duration(it.workedMinutes))
                     val actualOut = it.outAt?.let { stamp ->
@@ -262,15 +263,15 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         Text("Correction · ${it.reason}", color = Muted)
                         Detail(
                             "Original",
-                            displayTime(it.originalIn, zone) +
+                            displayTime(it.originalIn, recordedZone) +
                                 " – " +
-                                displayTime(it.originalOut, zone),
+                                displayTime(it.originalOut, recordedZone),
                         )
                         Detail(
                             "Corrected",
-                            displayTime(it.correctedIn, zone) +
+                            displayTime(it.correctedIn, recordedZone) +
                                 " – " +
-                                displayTime(it.correctedOut, zone),
+                                displayTime(it.correctedOut, recordedZone),
                         )
                     }
                 holidayMap[selected]?.let { Text(it.greeting, color = Muted) }
@@ -338,7 +339,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     }
                     val record = byDate[date.toString()]
                     if (record?.inAt != null) {
-                        Detail("In ${displayTime(record.inAt, zone)}  ·  Out ${displayTime(record.outAt, zone)}",
+                        val savedZone = ZoneId.of(record.zone)
+                        Detail("In ${displayTime(record.inAt, savedZone)}  ·  Out ${displayTime(record.outAt, savedZone)}",
                             duration(record.workedMinutes))
                     }
                 }
@@ -346,7 +348,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         }
     }
     if (dialog == "correct") {
-        val recordZone = rec?.let { ZoneId.of(it.zone) } ?: zone
+        val recordZone = recordedZone
         val context = LocalContext.current
         var arrival by remember(selected) { mutableStateOf(rec?.inAt) }
         var end by remember(selected) { mutableStateOf(rec?.outAt) }
