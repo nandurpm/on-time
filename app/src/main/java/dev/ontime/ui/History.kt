@@ -26,6 +26,7 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 @Composable
 fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction) {
@@ -113,6 +114,21 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val quotaLabel = "$correctionsRemaining of ${CorrectionQuota.limit} remaining"
     val quotaMonthName = quotaMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
     val rec = byDate[selected]
+    val recordedLeave = leaveMap[selected].orEmpty()
+    val halfDayWorked = rec?.status == "HALF_DAY"
+    val canRecordLeave = recordedLeave.isEmpty() && (rec == null || halfDayWorked)
+    val canApplyCompOff = remember(chosen, all, leaves, canRecordLeave, halfDayWorked) {
+        halfDayWorked && canRecordLeave &&
+            runCatching { compOffRemaining(chosen, all, leaves) >= 0.5 }.getOrDefault(false)
+    }
+    val shiftEnd = remember(rec?.rules, chosen) {
+        if (rec == null) null else runCatching {
+            val saturday = chosen.dayOfWeek == DayOfWeek.SATURDAY
+            val key = if (saturday) "saturdayEnd" else "weekdayEnd"
+            val fallback = if (saturday) "15:30" else "17:00"
+            LocalTime.parse(JSONObject(rec.rules).optString(key, fallback))
+        }.getOrNull()
+    }
     fun navigate(delta: Long) {
         val next = month.plusMonths(delta)
         monthText = next.toString()
@@ -222,6 +238,21 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 Detail("Punch Out", displayTime(rec?.outAt, zone))
                 rec?.let {
                     Detail("Working duration", duration(it.workedMinutes))
+                    val actualOut = it.outAt?.let { stamp ->
+                        runCatching { Instant.ofEpochMilli(stamp).atZone(ZoneId.of(it.zone)).toLocalTime() }
+                            .getOrNull()
+                    }
+                    if (it.status != "EXTRA_WORK" && actualOut != null && shiftEnd != null && actualOut < shiftEnd) {
+                        val minutes = (Duration.between(actualOut, shiftEnd).seconds + 59) / 60
+                        Detail("Early departure", "${minutes} min before ${shiftEnd.format(clockFormat)}")
+                    }
+                    if (it.permissionMinutes > 0) {
+                        Detail("Early-departure permission", "${it.permissionMinutes / 60} hour")
+                    }
+                    if (halfDayWorked && recordedLeave.any { leave -> leave.type == "C-OFF" && leave.halfDays == 1 }) {
+                        Text("Half-day worked + half-day C-OFF", color = Muted,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                     if (it.late) Detail("Arrival", "Late")
                     if (it.otMinutes > 0) Detail("Overtime", duration(it.otMinutes))
                 }
@@ -253,7 +284,16 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     TextButton(onClick = { dialog = "correct" }, enabled = chosen <= today && correctionsRemaining > 0) {
                         Text("Correct punches")
                     }
-                    TextButton(onClick = { dialog = "leave" }) { Text("Record leave") }
+                    TextButton(onClick = { dialog = "leave" }, enabled = canRecordLeave) { Text("Record leave") }
+                }
+                if (canApplyCompOff) {
+                    OutlinedButton(
+                        onClick = { dialog = "coff" },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Apply half-day C-OFF") }
+                } else if (halfDayWorked && canRecordLeave) {
+                    Text("No half-day C-OFF balance available for this date.",
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
             }
         }
@@ -400,25 +440,37 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } },
         )
     }
-    if (dialog == "leave") {
-        var type by remember { mutableStateOf("CL") }
-        var half by remember { mutableStateOf(false) }
+    if (dialog == "leave" || dialog == "coff") {
+        val onlyCompOff = dialog == "coff"
+        val halfRequired = halfDayWorked || onlyCompOff
+        var type by remember(dialog, selected) { mutableStateOf(if (onlyCompOff) "C-OFF" else "CL") }
+        var half by remember(dialog, selected) { mutableStateOf(halfRequired) }
         AlertDialog(
             onDismissRequest = { dialog = "" },
-            title = { Text("Leave on $selected") },
+            title = { Text(if (onlyCompOff) "Apply half-day C-OFF" else "Leave on $selected") },
             text = {
                 Column {
-                    listOf("CL", "C-OFF", "LOP").forEach {
-                        FilterChip(type == it, { type = it }, label = { Text(it) })
+                    if (!onlyCompOff) {
+                        listOf("CL", "C-OFF", "LOP").forEach {
+                            FilterChip(type == it, { type = it }, label = { Text(it) })
+                        }
                     }
-                    Toggle("Half-day", half) { half = it }
+                    if (halfRequired) {
+                        Text(
+                            if (type == "C-OFF") "Uses half a day of your available C-OFF balance. Your recorded punch times won’t change."
+                            else "Only half-day leave can be added alongside a half-day worked.",
+                            color = Muted,
+                        )
+                    } else {
+                        Toggle("Half-day", half) { half = it }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         run("Leave saved") {
-                            store.recordLeave(selected, type, if (half) 1 else 2)
+                            store.recordLeave(selected, type, if (halfRequired || half) 1 else 2)
                             dialog = ""
                         }
                     }

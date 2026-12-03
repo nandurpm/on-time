@@ -30,7 +30,8 @@ data class AttendancePolicy(
     val saturdayOtMinimum: Int = 60,
     val weekdayOtMinimum: Int = 60,
     val breakMinutes: Int = 0,
-    val workingDays: Set<DayOfWeek> = DayOfWeek.values().toSet() - DayOfWeek.SUNDAY
+    val workingDays: Set<DayOfWeek> = DayOfWeek.values().toSet() - DayOfWeek.SUNDAY,
+    val requireShiftEnd: Boolean = true
 ) {
     init {
         require(firstGraceMinutes in 0..secondGraceMinutes && secondGraceMinutes <= 1440)
@@ -108,9 +109,11 @@ object AttendanceEngine {
             require(it in eligiblePermissions(date, end, used, policy)) { "Permission unavailable for this departure." }
         }
         val saturday = date.dayOfWeek == DayOfWeek.SATURDAY
-        val cutoff = if (saturday) policy.saturdayEarly else policy.weekdayEarly
-        val present = if (secondShift) end > policy.secondShiftEnd
-            else (!late || allowance != null) && (end >= cutoff || applied != null)
+        val cutoff = if (policy.requireShiftEnd) policy.end(date)
+            else if (saturday) policy.saturdayEarly else policy.weekdayEarly
+        val departureCovered = end >= cutoff || applied != null
+        val present = if (secondShift) end > policy.secondShiftEnd && (!policy.requireShiftEnd || departureCovered)
+            else (!late || allowance != null) && departureCovered
         val otFrom = maxOf(start, if (saturday) policy.saturdayOtStart else policy.weekdayEnd)
         val ot = Duration.between(otFrom, end).toMinutes().coerceAtLeast(0)
         val minimum = if (saturday) policy.saturdayOtMinimum else policy.weekdayOtMinimum

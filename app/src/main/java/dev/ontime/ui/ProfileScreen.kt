@@ -32,8 +32,6 @@ private val timings =
         PolicyField("weekdayEnd", "Weekday end", "17:00"),
         PolicyField("saturdayStart", "Saturday start", "08:15"),
         PolicyField("saturdayEnd", "Saturday end", "15:30"),
-        PolicyField("weekdayEarly", "Weekday half-day cutoff", "14:00"),
-        PolicyField("saturdayEarly", "Saturday half-day cutoff", "12:45"),
         PolicyField("latestStart", "Last Punch In", "12:30"),
         PolicyField("secondShiftStart", "Special shift arrival", "11:30"),
         PolicyField("secondShiftEnd", "Special shift departure after", "16:00"),
@@ -132,6 +130,10 @@ fun ProfileScreen(
                         when (title) {
                             "Personal details" -> ProfileEditor(profile, store, run)
                             "Work schedule & rules" -> {
+                                Text(
+                                    "Leaving before the scheduled shift end counts as a half-day unless a valid early-departure permission applies. To cover the other half with C-OFF, record half-day C-OFF in History.",
+                                    style = MaterialTheme.typography.bodySmall, color = Muted,
+                                )
                                 (timings +
                                         quantities +
                                         PolicyField("timezone", "Time zone", "Asia/Kolkata"))

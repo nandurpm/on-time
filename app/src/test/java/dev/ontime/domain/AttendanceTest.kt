@@ -40,20 +40,47 @@ class AttendanceTest {
         assertEquals(0, AttendanceEngine.usageBefore(friday.plusMonths(1), history).first)
     }
 
-    @Test fun secondShiftRequiresStrictlyAfterFour() {
-        for (date in listOf(friday, saturday)) {
-            assertEquals(0.5, day("11:30", "16:00", date = date).units, 0.0)
-            assertEquals(1.0, day("11:30", "16:00:01", date = date).units, 0.0)
-            assertEquals(0.5, day("11:29", "16:01", date = date).units, 0.0)
-            assertEquals(0.5, day("11:31", "16:01", date = date).units, 0.0)
+    @Test fun secondShiftRequiresStrictlyAfterFourAndCoveredDeparture() {
+        assertEquals(DayStatus.HALF_DAY, day("11:30", "16:00").status)
+        assertEquals(DayStatus.HALF_DAY, day("11:30", "16:00:01").status)
+        assertEquals(DayStatus.FULL_DAY, day("11:30", "17:00").status)
+        assertEquals(DayStatus.HALF_DAY, day("11:30", "16:00", date = saturday).status)
+        assertEquals(DayStatus.FULL_DAY, day("11:30", "16:00:01", date = saturday).status)
+        assertEquals(DayStatus.HALF_DAY, day("11:29", "17:00").status)
+        assertEquals(DayStatus.HALF_DAY, day("11:31", "17:00").status)
+        val start = LocalTime.of(11, 30)
+        assertEquals(DayStatus.HALF_DAY, AttendanceEngine.evaluate(friday, start, LocalTime.of(16, 0),
+            permission = Permission.ONE_HOUR).status)
+        assertEquals(DayStatus.FULL_DAY, AttendanceEngine.evaluate(friday, start, LocalTime.of(16, 1),
+            permission = Permission.ONE_HOUR).status)
+    }
+
+    @Test fun fullAttendanceStartsAtTheConfiguredEnd() {
+        val thursday = friday.minusDays(1)
+        assertEquals(DayStatus.HALF_DAY, day("08:02", "16:23", date = thursday).status)
+        assertEquals(DayStatus.FULL_DAY, AttendanceEngine.evaluate(thursday, LocalTime.of(8, 2),
+            LocalTime.of(16, 23), permission = Permission.ONE_HOUR).status)
+        assertEquals(DayStatus.HALF_DAY, day("08:15", "16:59:59").status)
+        assertEquals(DayStatus.FULL_DAY, day("08:15", "17:00").status)
+        assertEquals(DayStatus.HALF_DAY, day("08:15", "15:29:59", date = saturday).status)
+        assertEquals(DayStatus.FULL_DAY, day("08:15", "15:30", date = saturday).status)
+
+        val custom = AttendancePolicy(weekdayEnd = LocalTime.of(16, 30), saturdayEnd = LocalTime.of(15, 0))
+        for ((date, end) in listOf(friday to custom.weekdayEnd, saturday to custom.saturdayEnd)) {
+            assertEquals(DayStatus.HALF_DAY, AttendanceEngine.evaluate(date, LocalTime.of(8, 15),
+                end.minusSeconds(1), policy = custom).status)
+            assertEquals(DayStatus.FULL_DAY, AttendanceEngine.evaluate(date, LocalTime.of(8, 15),
+                end, policy = custom).status)
         }
     }
 
-    @Test fun earlyDepartureBoundaries() {
-        assertEquals(0.5, day("08:15", "13:59").units, 0.0)
-        assertEquals(1.0, day("08:15", "14:00").units, 0.0)
-        assertEquals(0.5, day("08:15", "12:44", date = saturday).units, 0.0)
-        assertEquals(1.0, day("08:15", "12:45", date = saturday).units, 0.0)
+    @Test fun historicalPoliciesKeepOriginalDepartureCutoffs() {
+        val legacy = AttendancePolicy(requireShiftEnd = false)
+        val start = LocalTime.of(8, 15)
+        assertEquals(DayStatus.FULL_DAY, AttendanceEngine.evaluate(friday, start, LocalTime.of(14, 0), policy = legacy).status)
+        assertEquals(DayStatus.FULL_DAY, AttendanceEngine.evaluate(saturday, start, LocalTime.of(12, 45), policy = legacy).status)
+        assertEquals(DayStatus.FULL_DAY, AttendanceEngine.evaluate(friday, LocalTime.of(11, 30),
+            LocalTime.of(16, 0, 1), policy = legacy).status)
     }
 
     @Test fun permissionIsExplicitAndCannotClearLatePenalty() {

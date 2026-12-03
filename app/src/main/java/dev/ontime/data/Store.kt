@@ -35,6 +35,12 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     private fun at(stamp:Long,zone:ZoneId) = Instant.ofEpochMilli(stamp).atZone(zone)
     private val settingsType = object:TypeToken<Map<String,String>>() {}.type
 
+    private fun currentDeparturePolicy(v:Map<String,String>):Boolean =
+        (v[departurePolicyKey]?.toIntOrNull() ?: 1) >= currentDepartureVersion
+
+    private fun withCurrentDeparturePolicy(v:Map<String,String>):Map<String,String> =
+        if(currentDeparturePolicy(v)) v else v + (departurePolicyKey to currentDepartureVersion.toString())
+
     private fun policy(v:Map<String,String>, date:LocalDate):AttendancePolicy {
         fun time(key:String,default:String) = LocalTime.parse(v[key] ?: default)
         fun number(key:String,default:Int) = v[key]?.toInt() ?: default
@@ -49,7 +55,8 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             secondShiftEnd=time("secondShiftEnd","16:00"),secondShiftEnabled=v["secondShiftEnabled"] != "false",
             saturdayOtStart=time("saturdayOtStart","15:30"),saturdayOtMinimum=number("saturdayOtMinimum",60),
             weekdayOtMinimum=number("weekdayOtMinimum",60),breakMinutes=number("breakMinutes",0),
-            workingDays=(v["workingDays"] ?: "1,2,3,4,5,6").split(",").filter { it.isNotBlank() }.map { DayOfWeek.of(it.trim().toInt()) }.toSet()
+            workingDays=(v["workingDays"] ?: "1,2,3,4,5,6").split(",").filter { it.isNotBlank() }.map { DayOfWeek.of(it.trim().toInt()) }.toSet(),
+            requireShiftEnd=currentDeparturePolicy(v)
         )
     }
 
@@ -91,7 +98,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     private suspend fun newDay(date:LocalDate,stamp:Long,v:Map<String,String>):Day {
         // Snapshot the policy that applies to this work date, including the timezone.
         return Day(date=date.toString(),inAt=stamp,zone=zone(v).id,
-            rules=json.toJson(v.filterKeys { it in policyKeys }),isHoliday=dao.holiday(date.toString())?.enabled==true)
+            rules=json.toJson(withCurrentDeparturePolicy(v.filterKeys { it in policyKeys })),isHoliday=dao.holiday(date.toString())?.enabled==true)
     }
     private fun encode(fix:Fix?):String? = fix?.let {
         require(it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 && it.accuracy.isFinite() && it.accuracy>=0)
@@ -123,13 +130,17 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val row=requireNotNull(dao.day(date.toString())) { "Record Punch In first." }
         require(row.outAt==null) { "Punch Out already recorded." }
         require(permissionMinutes in setOf(0,60,120))
-        val p=policy(json.fromJson(row.rules,settingsType),date)
+        // Upgrade an existing open record when recording its first departure, keeping its saved shift.
+        val previousRules:Map<String,String> = json.fromJson(row.rules,settingsType)
+        val rules=withCurrentDeparturePolicy(previousRules)
+        val p=policy(rules,date)
         val special=row.isHoliday || date.dayOfWeek !in p.workingDays
         val classification = extraWork.ifEmpty { row.extraWork }
         require(!special || classification in setOf("OT","C-OFF")) { "Choose OT or C-OFF for this extra workday." }
         require(special || classification.isEmpty())
         require(!special || permissionMinutes==0)
-        dao.put(row.copy(outAt=now,outLocation=encode(location),permissionMinutes=permissionMinutes,extraWork=classification))
+        dao.put(row.copy(outAt=now,outLocation=encode(location),permissionMinutes=permissionMinutes,
+            extraWork=classification,rules=if(rules===previousRules) row.rules else json.toJson(rules)))
         recalculate(date)
         enqueuePunch(requireNotNull(dao.day(row.date)))
     }
@@ -188,7 +199,11 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             "Punch times must be on the selected day, with Punch Out after Punch In."
         }
         require(old == null || old.inAt != inAt || old.outAt != outAt) { "Punch times are unchanged." }
-        val row=(old ?: newDay(day,inAt,v)).copy(inAt=inAt,outAt=outAt,
+        val base=old ?: newDay(day,inAt,v)
+        // A correction that supplies the first departure also closes an open record under the new rule.
+        val priorRules:Map<String,String> = json.fromJson(base.rules,settingsType)
+        val rules=if(old != null && old.outAt == null && outAt != null) withCurrentDeparturePolicy(priorRules) else priorRules
+        val row=base.copy(inAt=inAt,outAt=outAt,rules=if(rules===priorRules) base.rules else json.toJson(rules),
             inLocation=if(old?.inAt==inAt) old.inLocation else null,
             outLocation=if(old?.outAt==outAt) old?.outLocation else null)
         dao.put(row)
@@ -351,6 +366,9 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     }
 
     companion object {
+        // Absent in historical Day.rules; those closed days keep their original departure policy.
+        private const val departurePolicyKey="departurePolicyVersion"
+        private const val currentDepartureVersion=2
         private val policyKeys=setOf("weekdayStart","saturdayStart","weekdayEnd","saturdayEnd","weekdayEarly","saturdayEarly",
             "firstGraceMinutes","secondGraceMinutes","firstLimit","secondLimit","latestStart","secondShiftStart","secondShiftEnd",
             "secondShiftEnabled","saturdayOtStart","saturdayOtMinimum","weekdayOtMinimum","breakMinutes","workingDays","coffMinutesPerDay","coffExpiryDays")

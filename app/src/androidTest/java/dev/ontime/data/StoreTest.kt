@@ -48,6 +48,45 @@ class StoreTest {
         Assert.assertTrue(store.pending().isEmpty())
         Assert.assertEquals(1,store.blockedCount.first())
     }
+    @Test fun monthReplayKeepsClosedLegacyDayButUpgradesOpenDayOnPunchOut() = runBlocking {
+        val dao = db.records()
+        val legacyClosed = Day(date = "2026-12-02", inAt = epoch(LocalDateTime.parse("2026-12-02T08:02")),
+            outAt = epoch(LocalDateTime.parse("2026-12-02T16:23")), status = "FULL_DAY", workedMinutes = 501)
+        val legacyOpen = Day(date = "2026-12-03", inAt = epoch(LocalDateTime.parse("2026-12-03T08:02")),
+            rules = """{"weekdayEnd":"16:30"}""")
+        dao.put(legacyClosed)
+        dao.put(legacyOpen)
+        current = LocalDateTime.parse("2026-12-03T16:23")
+        store.punchOut()
+        Assert.assertEquals(legacyClosed, dao.day(legacyClosed.date))
+        val newClosed = requireNotNull(dao.day(legacyOpen.date))
+        Assert.assertEquals("HALF_DAY", newClosed.status)
+        Assert.assertTrue(newClosed.rules.contains("departurePolicyVersion"))
+        Assert.assertTrue(newClosed.rules.contains("16:30"))
+
+        store.correct(legacyClosed.date, requireNotNull(legacyClosed.inAt) + 60_000, legacyClosed.outAt, "Adjusted arrival")
+        Assert.assertEquals("FULL_DAY", dao.day(legacyClosed.date)?.status)
+        Assert.assertEquals(newClosed, dao.day(legacyOpen.date))
+    }
+
+    @Test fun halfDayCanBeCoveredByCreditedCompOffWithoutChangingAttendanceUnits() = runBlocking {
+        val dao = db.records()
+        dao.put(Day(date = "2026-12-02", inAt = epoch(LocalDateTime.parse("2026-12-02T08:15")),
+            outAt = epoch(LocalDateTime.parse("2026-12-02T17:00")), isHoliday = true, extraWork = "C-OFF",
+            rules = """{"coffMinutesPerDay":"900"}"""))
+        current = LocalDateTime.parse("2026-12-03T08:02")
+        store.punchIn()
+        current = LocalDateTime.parse("2026-12-03T16:23")
+        store.punchOut()
+        val date = current.toLocalDate()
+        Assert.assertEquals("HALF_DAY", dao.day(date.toString())?.status)
+        Assert.assertTrue(store.leave.first().isEmpty())
+        store.recordLeave(date.toString(), "C-OFF", 1)
+        Assert.assertEquals("HALF_DAY", dao.day(date.toString())?.status)
+        Assert.assertEquals(1, store.leave.first().single().halfDays)
+        Assert.assertEquals(0.0, compOffRemaining(date, store.days.first(), store.leave.first()), 0.0)
+    }
+
     @Test fun failedOrFutureCorrectionsRollBackAndLimitIsAtomic() = runBlocking {
         val start=LocalDateTime.parse("2026-12-02T08:14")
         val end=start.withHour(17)
