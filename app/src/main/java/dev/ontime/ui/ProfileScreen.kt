@@ -105,24 +105,30 @@ fun ProfileScreen(
         }
         sections.forEach { title ->
             item {
-                Section(if (title == "Cloud account") "Email & GitHub sign-in" else title) {
-                    val description = when (title) {
-                        "Personal details" -> "Name, phone and profile photo"
-                        "Work schedule & rules" -> "Shift times and attendance policy"
-                        "Work calendar" -> "Holidays and weekly schedule"
-                        "Device settings" -> "Fingerprint, location, reminders and updates"
-                        "Cloud account" -> if (Cloud.email(activity) == null) "Sign in or connect your cloud account" else cloudState
-                        else -> "Export or restore attendance data"
-                    }
-                    TextButton(
-                        onClick = { section = if (section == title) "" else title },
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(0.dp),
-                    ) {
-                        Text(description, Modifier.weight(1f), color = Muted)
-                        Text(if (section == title) "⌃" else "›", fontWeight = FontWeight.Bold)
-                    }
-                    if (section == title)
+                val description = when (title) {
+                    "Personal details" -> "Name, phone and profile photo"
+                    "Work schedule & rules" -> "Shift times and attendance policy"
+                    "Work calendar" -> "Holidays and weekly schedule"
+                    "Device settings" -> "Fingerprint, location, reminders and updates"
+                    "Cloud account" -> if (Cloud.email(activity) == null) "Create an account or sign in" else cloudState
+                    else -> "Export or restore attendance data"
+                }
+                val tint = when (title) {
+                    "Work schedule & rules" -> Purple
+                    "Work calendar" -> Green
+                    "Device settings" -> Blue
+                    "Cloud account" -> Rose
+                    "Backup & restore" -> Orange
+                    else -> Blue
+                }
+                SettingsSection(
+                    title = if (title == "Cloud account") "Cloud account" else title,
+                    description = description,
+                    badge = when (title) { "Personal details" -> "person"; "Work schedule & rules" -> "clock"; else -> "card" },
+                    tint = tint,
+                    expanded = section == title,
+                    onToggle = { section = if (section == title) "" else title },
+                ) {
                         when (title) {
                             "Personal details" -> ProfileEditor(profile, store, run)
                             "Work schedule & rules" -> {

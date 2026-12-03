@@ -104,6 +104,7 @@ fun Dashboard(
         SkylineHeader(
             now.format(clockFormat), "●  Live time",
             today.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)),
+            eyebrow = deviceGreeting(now.toInstant()),
         )
         Section("Today’s status") {
             StatusPill(
