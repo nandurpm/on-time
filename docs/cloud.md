@@ -10,6 +10,12 @@ The dedicated Supabase project is **on-time**, ref `ngebudikcemqgxpgozld`. Migra
 4. Use **Continue with GitHub** and a GitHub account with a verified email. ON TIME requests `user:email` for private email addresses and does not request repository access.
 5. Put the project URL and public client key in the GitHub Actions repository variables `SUPABASE_URL` and `SUPABASE_ANON_KEY` if you need to override the checked-in public client defaults. Keep OAuth and service-role secrets in the provider dashboards.
 
+## Email and password
+
+On the welcome screen or in **Profile → Cloud account**, choose **Create account** and enter an email and a new password. If the project requires confirmation, open the verification email, return to ON TIME, and sign in with the same email and password. Until sign-in succeeds, attendance stays in the local profile. A profile linked to an existing cloud account must continue using that account.
+
+For general public sign-ups, configure [production SMTP in Supabase](https://supabase.com/docs/guides/auth/auth-smtp) and a valid Site URL for the browser page shown after confirming an email. Supabase’s default mail service only sends to authorized project team addresses. Do not disable email confirmation to work around delivery restrictions. Before publishing, test creation and confirmation with a permitted disposable inbox and verify a sign-in and attendance sync on a fresh device.
+
 ## Device checks
 
 On two clean installs, sign in with the same disposable account. Record and sync a punch on one device, then confirm it appears on the second. Repeat with both devices offline and with different punch times for the same date. Reconnect them, confirm the conflicting proposal remains available, then resolve from Profile → Cloud Sync. Confirm that a fourth correction in one calendar month is rejected by the server even if it was entered offline on the other device.

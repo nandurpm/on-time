@@ -62,11 +62,12 @@ private object Vault {
     }
 }
 
-internal class CloudError(val statusCode: Int): IOException("Cloud request failed (HTTP $statusCode)")
+internal class CloudError(val statusCode: Int, val reason: String? = null) :
+    IOException("Cloud request failed (HTTP $statusCode)")
 private fun request(path: String, token: String? = null, post: JSONObject? = null): String {
     val origin = BuildConfig.SUPABASE_URL.trimEnd('/')
     require(origin.startsWith("https://") && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()) {
-        "GitHub sign-in needs the ON TIME Supabase configuration."
+        "Cloud sign-in needs the ON TIME Supabase configuration."
     }
     val http = URL(origin + path).openConnection() as HttpURLConnection
     return try {
@@ -81,7 +82,13 @@ private fun request(path: String, token: String? = null, post: JSONObject? = nul
             http.setRequestProperty("Content-Type", "application/json")
             http.outputStream.use { it.write(post.toString().toByteArray(Charsets.UTF_8)) }
         }
-        if (http.responseCode !in 200..299) throw CloudError(http.responseCode)
+        val status = http.responseCode
+        if (status !in 200..299) {
+            val reason = runCatching {
+                http.errorStream?.bufferedReader()?.use { JSONObject(it.readText()).optString("error_code") }
+            }.getOrNull()
+            throw CloudError(status, reason)
+        }
         http.inputStream.bufferedReader().use { it.readText() }
     } finally { http.disconnect() }
 }
@@ -122,6 +129,67 @@ object Cloud {
             .appendQueryParameter("code_challenge_method","s256").build()
         context.startActivity(Intent(Intent.ACTION_VIEW,url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+    suspend fun signInWithEmail(context: Context, email: String, password: String) =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val normalized = email.trim()
+                require(android.util.Patterns.EMAIL_ADDRESS.matcher(normalized).matches() && password.isNotEmpty()) {
+                    "Enter your email address and password."
+                }
+                val credentials = JSONObject().put("email", normalized).put("password", password)
+                val response = try {
+                    request("/auth/v1/token?grant_type=password", post = credentials)
+                } catch (e: CloudError) {
+                    error(when (e.statusCode) {
+                        400, 401 -> "Sign-in failed. Check your email, password and email verification."
+                        429 -> "Too many attempts. Try again shortly."
+                        else -> "Email sign-in is temporarily unavailable."
+                    })
+                }
+                connect(context, JSONObject(response))
+            }
+        }
+
+    // An unconfirmed signup has no session; keep local attendance unbound.
+    suspend fun createEmailAccount(context: Context, email: String, password: String): Boolean =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val normalized = email.trim()
+                require(android.util.Patterns.EMAIL_ADDRESS.matcher(normalized).matches()) {
+                    "Enter a valid email address."
+                }
+                require(password.length >= 8 && password.toByteArray(Charsets.UTF_8).size <= 72) {
+                    "Use a password of at least 8 characters and at most 72 bytes."
+                }
+                // Never switch an already linked local ledger to a new cloud identity.
+                require(Store.get(context).boundAccount() == null) {
+                    "This local profile is linked to a cloud account. Sign in to that account instead."
+                }
+                val credentials = JSONObject().put("email", normalized).put("password", password)
+                val response = try {
+                    JSONObject(request("/auth/v1/signup", post = credentials))
+                } catch (e: CloudError) {
+                    error(when (e.reason) {
+                        "weak_password" -> "Choose a stronger password, then try again."
+                        "email_address_invalid" -> "Enter a valid email address."
+                        "email_address_not_authorized" -> "This address can’t receive confirmation emails yet. Contact the ON TIME administrator."
+                        "user_already_exists", "email_exists" -> "If you already have an account, sign in instead."
+                        "signup_disabled" -> "Email registration is not available right now."
+                        else -> when (e.statusCode) {
+                            403 -> "Email registration is not available right now."
+                            429 -> "Too many attempts. Wait a few minutes before trying again."
+                            else -> "Could not create an account. Check your email or try again later."
+                        }
+                    })
+                }
+                val signedIn = listOf("access_token", "refresh_token").all {
+                    !response.isNull(it) && response.optString(it).isNotBlank()
+                } && response.optJSONObject("user") != null
+                if (signedIn) connect(context, response)
+                signedIn
+            }
+        }
+
     internal suspend fun callback(c: Context, uri: Uri) = lock.withLock {
         require(uri.scheme=="dev.ontime" && uri.host=="auth" && uri.path=="/callback") { "Invalid sign-in redirect" }
         val code = requireNotNull(uri.getQueryParameter("code")) { "GitHub sign-in was cancelled or rejected." }
@@ -129,9 +197,13 @@ object Cloud {
         require(System.currentTimeMillis()-prefs(c).getLong("pkce_at",0) in 0..600000L) { "Sign-in expired. Try again." }
         val session = JSONObject(request("/auth/v1/token?grant_type=pkce",post=JSONObject()
             .put("auth_code",code).put("code_verifier",verifier)))
+        connect(c, session)
+    }
+
+    private suspend fun connect(c: Context, session: JSONObject) {
         val user = session.getJSONObject("user")
         val email = user.optString("email", "").trim()
-        require(email.isNotEmpty()) { "Verify an email address in GitHub and allow ON TIME to read it." }
+        require(email.isNotEmpty() && email != "null") { "This sign-in did not return a verified email address." }
         Store.get(c).bindAccount(user.getString("id"))
         saveSession(c,session)
         prefs(c).edit().remove("pkce").remove("pkce_at").putString("email",email).apply()
