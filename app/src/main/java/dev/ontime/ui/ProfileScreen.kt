@@ -544,7 +544,19 @@ private fun BackupControls(store: Store, run: RunAction) {
                                 withContext(Dispatchers.IO) {
                                     requireNotNull(context.contentResolver.openInputStream(uri))
                                         .bufferedReader()
-                                        .use { it.readText() }
+                                        .use { reader ->
+                                            val buffer = CharArray(8192)
+                                            buildString {
+                                                while (true) {
+                                                    val count = reader.read(buffer)
+                                                    if (count < 0) break
+                                                    require(length + count <= MAX_BACKUP_CHARS) {
+                                                        "Backup exceeds the restore size limit."
+                                                    }
+                                                    append(buffer, 0, count)
+                                                }
+                                            }
+                                        }
                                 }
                             store.restore(data)
                             restoreUri = null

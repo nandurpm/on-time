@@ -122,6 +122,18 @@ class AttendanceTest {
         }
     }
 
+    @Test fun afternoonExtraWorkDoesNotUseTheNormalPunchInCutoff() {
+        val start = LocalTime.of(14, 0)
+        val end = LocalTime.of(17, 0)
+        assertEquals(DayStatus.BLOCKED, AttendanceEngine.evaluate(friday, start, end).status)
+        for ((date, holiday) in listOf(friday to true, saturday.plusDays(1) to false)) {
+            assertEquals(DayStatus.OPEN, AttendanceEngine.evaluate(date, start, null, holiday = holiday).status)
+            val result = AttendanceEngine.evaluate(date, start, end, holiday = holiday, extra = ExtraWork.OT)
+            assertEquals(DayStatus.EXTRA_WORK, result.status)
+            assertEquals(180L, result.overtimeMinutes)
+        }
+    }
+
     @Test fun leaveAndExpiry() {
         val leave = listOf(LeaveEntry(friday, LeaveKind.CL, 0.5))
         assertEquals(14.5, LeaveLedger.casualRemaining(saturday, leave), 0.0)

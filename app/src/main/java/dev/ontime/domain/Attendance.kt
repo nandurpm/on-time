@@ -77,6 +77,9 @@ const val SECOND_SHIFT_WORK_MINUTES = 495L
 fun requiresShiftChoice(arrival: LocalTime): Boolean =
     arrival > LocalTime.of(10, 30) && arrival < LocalTime.of(12, 30)
 
+fun isAfterPunchInCutoff(arrival: LocalTime, cutoff: LocalTime): Boolean =
+    arrival.truncatedTo(ChronoUnit.MINUTES) > cutoff
+
 object AttendanceEngine {
     fun eligiblePermissions(date: LocalDate, at: LocalTime, used: MonthlyUsage, policy: AttendancePolicy): List<Permission> {
         val shortfall = Duration.between(at, policy.end(date))
@@ -95,13 +98,15 @@ object AttendanceEngine {
     ): DayResult {
         require(end == null || end >= start) { "Punch Out must follow Punch In." }
         val arrival = start.truncatedTo(ChronoUnit.MINUTES)
-        if (shift !in setOf(PunchShift.SECOND_SHIFT, PunchShift.HALF_DAY) && arrival > policy.latestStart) return DayResult(DayStatus.BLOCKED)
         val worked = end?.let { ((elapsed ?: Duration.between(start, it)).toMinutes() - policy.breakMinutes).coerceAtLeast(0) } ?: 0
         if (holiday || date.dayOfWeek !in policy.workingDays) {
             return if (end == null) DayResult(DayStatus.OPEN) else DayResult(
                 DayStatus.EXTRA_WORK, workedMinutes = worked,
                 overtimeMinutes = if (extra == ExtraWork.OT) worked else 0, extra = extra
             )
+        }
+        if (shift !in setOf(PunchShift.SECOND_SHIFT, PunchShift.HALF_DAY) && isAfterPunchInCutoff(start, policy.latestStart)) {
+            return DayResult(DayStatus.BLOCKED)
         }
         if (shift == PunchShift.SECOND_SHIFT || shift == PunchShift.HALF_DAY) {
             val second = shift == PunchShift.SECOND_SHIFT

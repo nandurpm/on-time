@@ -115,13 +115,18 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(dao.day(date.toString())==null) { "Punch In already recorded." }
         require(dao.allLeaves().none { it.date==date.toString() && it.halfDays==2 }) { "A full-day leave is recorded for today." }
         val day = newDay(date, now, v)
-        val special = day.isHoliday || date.dayOfWeek !in policy(v, date).workingDays
+        val policy = policy(v, date)
+        val special = day.isHoliday || date.dayOfWeek !in policy.workingDays
+        val arrival = at(now, zone(v)).toLocalTime()
+        require(special || !isAfterPunchInCutoff(arrival, policy.latestStart)) {
+            "Normal Punch In closes at ${policy.latestStart}."
+        }
         require(if (special) extraWork in setOf("OT", "C-OFF") else extraWork.isEmpty()) {
             "Choose OT or C-OFF for this extra workday."
         }
-        val needsChoice = !special && requiresShiftChoice(at(now,zone(v)).toLocalTime())
+        val needsChoice = !special && requiresShiftChoice(arrival)
         require(if (needsChoice) shift != PunchShift.REGULAR else shift == PunchShift.REGULAR) {
-            "Punch In crossed a shift cutoff. Tap Punch In again to choose the correct shift."
+            "Punch In crossed a shift cutoff. Swipe Punch In again to choose the correct shift."
         }
         val snap:Map<String,String> = json.fromJson(day.rules,settingsType)
         val row = day.copy(inLocation = encode(location), extraWork = extraWork,
@@ -364,13 +369,13 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     }
 
     suspend fun restore(backup:String) = db.withTransaction {
-        require(backup.length<=40_000_000) { "Backup exceeds 40 MB." }
+        require(backup.length <= MAX_BACKUP_CHARS) { "Backup exceeds the restore size limit." }
         val snapshot=requireNotNull(json.fromJson(backup,Snapshot::class.java))
         require(snapshot.version==1) { "Unsupported backup format." }
         require(dao.allDays().isEmpty() && dao.profile().first()==null && dao.allLeaves().isEmpty() &&
             dao.settingsNow().isEmpty() && dao.allEvents().isEmpty() && dao.revisions().isEmpty() &&
             dao.corrections().first().isEmpty() && boundAccount()==null) { "Restore requires a fresh local database." }
-        snapshot.punchEvents.forEach { dao.insertEvent(it) }
+        snapshot.punchEvents.orEmpty().forEach { dao.insertEvent(it) }
         snapshot.days.forEach { require(it.inAt!=null); LocalDate.parse(it.date); dao.put(it) }
         snapshot.profile?.let { require(it.key=="profile"); dao.put(it) }
         snapshot.settings.forEach { dao.put(it) }
@@ -406,9 +411,11 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
 }
 
 
+internal const val MAX_BACKUP_CHARS = 40_000_000
+
 private data class Snapshot(val version:Int,val days:List<Day>,val profile:Profile?,val settings:List<Setting>,
     val holidays:List<Holiday>,val leave:List<Leave>,val corrections:List<Correction>,val events:List<Mutation>,
-    val revisions:List<Revision>,val meta:List<Meta>,val conflicts:List<Conflict>,val archive:List<ArchivedEdit>,val punchEvents:List<PunchEvent>)
+    val revisions:List<Revision>,val meta:List<Meta>,val conflicts:List<Conflict>,val archive:List<ArchivedEdit>,val punchEvents:List<PunchEvent>?)
 
 fun compOffRemaining(asOf:LocalDate,days:List<Day>,leave:List<Leave>):Double {
     val credits=days.filter { it.coffHalfDays>0 }.map {

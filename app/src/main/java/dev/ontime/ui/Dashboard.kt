@@ -19,6 +19,7 @@ import androidx.fragment.app.FragmentActivity
 import dev.ontime.data.*
 import dev.ontime.device.*
 import dev.ontime.domain.PunchShift
+import dev.ontime.domain.isAfterPunchInCutoff
 import dev.ontime.domain.requiresShiftChoice
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -63,20 +64,30 @@ fun Dashboard(
     val start = rule(if (saturday) "saturdayStart" else "weekdayStart", "08:15")
     val end =
         rule(if (saturday) "saturdayEnd" else "weekdayEnd", if (saturday) "15:30" else "17:00")
+    val middayCutoff = LocalTime.parse(rule("latestStart", "12:30"))
+    val punchInBlockedReason = when {
+        leaves.any { it.date == today.toString() && it.halfDays == 2 } -> "Full-day leave is recorded for today."
+        !off && isAfterPunchInCutoff(now.toLocalTime(), middayCutoff) ->
+            "Punch In closed at ${middayCutoff.format(clockFormat)}. Use History to make a correction."
+        else -> null
+    }
     val monthly = days.filter { it.date.startsWith(month) }
     val recordedIn = day?.inAt != null
     val complete = day?.outAt != null
     var permission by remember(today) { mutableIntStateOf(0) }
     var extra by remember(today, day?.extraWork) { mutableStateOf(day?.extraWork.orEmpty()) }
     var verifying by remember { mutableStateOf(false) }
-    val early = runCatching {
-        Duration.between(now.toLocalTime().withSecond(0).withNano(0), LocalTime.parse(end)).toMinutes()
-    }.getOrDefault(0L)
     val permissionsLeft = listOf(60, 120).filter { n -> monthly.none { it.permissionMinutes == n } }
     val savedShift = storedRules?.optString("punchShift")
     val chosenShift = savedShift == PunchShift.SECOND_SHIFT.name || savedShift == PunchShift.HALF_DAY.name
     val target = day?.let(::secondShiftReminderInstant)
-    val available = if (chosenShift) emptyList() else permissionsLeft.filter { early in 1L..it.toLong() }
+    val remainingToShiftEnd = Duration.between(now.toLocalTime(), LocalTime.parse(end))
+    val beforeShiftEnd = !remainingToShiftEnd.isNegative && !remainingToShiftEnd.isZero
+    val available = if (chosenShift || !beforeShiftEnd) {
+        emptyList()
+    } else {
+        permissionsLeft.filter { remainingToShiftEnd <= Duration.ofMinutes(it.toLong()) }
+    }
     var askShift by remember(today) { mutableStateOf(false) }
     val prefs = DevicePrefs(activity)
     val haptic = LocalHapticFeedback.current
@@ -91,6 +102,7 @@ fun Dashboard(
 
     fun punch(isIn: Boolean, shift: PunchShift = PunchShift.REGULAR) {
         if (busy || verifying || (if (isIn) recordedIn else !recordedIn || complete)) return
+        if (isIn && punchInBlockedReason != null) return
         if (isIn && !off && shift == PunchShift.REGULAR && requiresShiftChoice(ZonedDateTime.now(zone).toLocalTime())) {
             askShift = true
             return
@@ -153,8 +165,14 @@ fun Dashboard(
         )
         Section("Today’s status") {
             StatusPill(
-                if (complete) human(day!!.status) else if (recordedIn) "Punched in" else "Not punched in",
-                if (recordedIn) Green else Blue,
+                if (complete) human(day!!.status) else if (recordedIn) "Punched in" else if (punchInBlockedReason != null) "Punch In unavailable" else "Not punched in",
+                when {
+                    complete && day?.status == "HALF_DAY" -> Orange
+                    complete && day?.status == "EXTRA_WORK" -> Purple
+                    complete -> Green
+                    punchInBlockedReason != null && !recordedIn -> Orange
+                    else -> Blue
+                },
             )
             Text(holiday?.name ?: when {
                 off -> "Weekly off"
@@ -169,7 +187,8 @@ fun Dashboard(
                 val isPunchIn = !recordedIn
                 val punchLabel = if (isPunchIn) "Punch In" else "Punch Out"
                 val waitingForChoice = off && extra !in listOf("OT", "C-OFF")
-                val enabled = !busy && !verifying && !waitingForChoice
+                val blockedReason = punchInBlockedReason.takeIf { isPunchIn }
+                val enabled = !busy && !verifying && !waitingForChoice && blockedReason == null
                 val selectedPermission = permission.takeIf { it in available } ?: 0
 
                 if (off) {
@@ -198,12 +217,13 @@ fun Dashboard(
                 val summary = when {
                     verifying -> "Waiting for punch verification…"
                     busy -> "Saving the punch…"
+                    blockedReason != null -> blockedReason
                     waitingForChoice -> "Choose OT or C-OFF to continue."
                     isPunchIn -> "Next: Punch In · Saves the current time."
                     target != null && now.toInstant() < target ->
                         "Punching out before 8 hours 15 minutes of work counts as a half-day."
                     chosenShift -> "Next: Punch Out · Saves the current time."
-                    !off && early > 0L && selectedPermission == 0 ->
+                    !off && beforeShiftEnd && selectedPermission == 0 ->
                         "Early Punch Out without permission counts as a half-day."
                     !off && selectedPermission > 0 ->
                         "Punch Out with ${selectedPermission / 60}-hour early-departure permission."
@@ -212,7 +232,7 @@ fun Dashboard(
                 Text(
                     summary,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = if (!off && recordedIn && early > 0L && selectedPermission == 0) Orange else Muted,
+                    color = if (blockedReason != null || (!off && recordedIn && !chosenShift && beforeShiftEnd && selectedPermission == 0)) Orange else Muted,
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 SwipePunchAction(punchLabel, enabled, onAccessiblePunch = { accessiblePunch = isPunchIn }) {
