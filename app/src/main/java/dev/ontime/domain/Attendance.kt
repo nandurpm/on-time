@@ -155,7 +155,9 @@ object LeaveLedger {
 }
 
 object CorrectionPolicy {
-    fun validate(date: LocalDate, reason: String, existingActionDates: List<LocalDate>, limit: Int = 3) {
+    const val MONTHLY_LIMIT = 5
+
+    fun validate(date: LocalDate, reason: String, existingActionDates: List<LocalDate>, limit: Int = MONTHLY_LIMIT) {
         require(reason.isNotBlank()) { "Enter a correction reason." }
         require(existingActionDates.count { YearMonth.from(it) == YearMonth.from(date) } < limit) {
             "Monthly correction limit reached."

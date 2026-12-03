@@ -51,11 +51,11 @@ class StoreTest {
     @Test fun failedOrFutureCorrectionsRollBackAndLimitIsAtomic() = runBlocking {
         val start=LocalDateTime.parse("2026-12-02T08:14")
         val end=start.withHour(17)
-        for(i in 0..2) store.correct("2026-12-02",epoch(start.plusMinutes(i.toLong())),epoch(end),"Timesheet review")
-        Assert.assertTrue(runCatching { store.correct("2026-12-02",epoch(start),epoch(end),"Fourth edit") }.isFailure)
-        Assert.assertEquals(3,store.corrections.first().size)
-        Assert.assertEquals(3,store.pendingCount.first())
-        Assert.assertEquals(epoch(start.plusMinutes(2)),store.days.first().single().inAt)
+        for(i in 0..4) store.correct("2026-12-02",epoch(start.plusMinutes(i.toLong())),epoch(end),"Timesheet review")
+        Assert.assertTrue(runCatching { store.correct("2026-12-02",epoch(start),epoch(end),"Sixth edit") }.isFailure)
+        Assert.assertEquals(5,store.corrections.first().size)
+        Assert.assertEquals(5,store.pendingCount.first())
+        Assert.assertEquals(epoch(start.plusMinutes(4)),store.days.first().single().inAt)
     }
     @Test fun correctionQuotaResetsAtIndiaMidnightEvenWithADifferentWorkZone() = runBlocking {
         store.setting("timezone", "America/Los_Angeles")
@@ -63,13 +63,13 @@ class StoreTest {
         val date = LocalDate.parse("2026-12-30")
         val punch = date.atTime(8, 15).atZone(workZone).toInstant().toEpochMilli()
         current = LocalDateTime.parse("2026-12-31T23:59")
-        repeat(3) { store.correct(date.toString(), punch + it * 60_000, null, "Before reset") }
+        repeat(5) { store.correct(date.toString(), punch + it * 60_000, null, "Before reset") }
         Assert.assertTrue(runCatching {
-            store.correct(date.toString(), punch + 180_000, null, "Fourth attempt")
+            store.correct(date.toString(), punch + 300_000, null, "Sixth attempt")
         }.exceptionOrNull()?.message?.contains("Monthly correction limit") == true)
         current = LocalDateTime.parse("2027-01-01T00:00")
-        store.correct(date.toString(), punch + 180_000, null, "After reset")
-        Assert.assertEquals(mapOf("2026-12" to 3, "2027-01" to 1),
+        store.correct(date.toString(), punch + 300_000, null, "After reset")
+        Assert.assertEquals(mapOf("2026-12" to 5, "2027-01" to 1),
             store.corrections.first().groupingBy { it.actionMonth }.eachCount())
     }
 

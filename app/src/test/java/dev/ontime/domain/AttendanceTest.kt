@@ -107,9 +107,11 @@ class AttendanceTest {
     }
 
     @Test fun correctionLimitsUseActionMonth() {
-        val threeActions = List(3) { friday }
+        val fourActions = List(4) { friday }
+        val fiveActions = fourActions + friday
         assertTrue(runCatching { CorrectionPolicy.validate(friday, " ", emptyList()) }.isFailure)
-        assertTrue(runCatching { CorrectionPolicy.validate(saturday, "Missing OUT", threeActions) }.isFailure)
-        CorrectionPolicy.validate(friday.plusMonths(1), "Missing OUT", threeActions)
+        CorrectionPolicy.validate(saturday, "Missing OUT", fourActions)
+        assertTrue(runCatching { CorrectionPolicy.validate(saturday, "Missing OUT", fiveActions) }.isFailure)
+        CorrectionPolicy.validate(friday.plusMonths(1), "Missing OUT", fiveActions)
     }
 }

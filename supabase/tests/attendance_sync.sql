@@ -25,22 +25,22 @@ begin
   assert (select body from public.attendance_records where kind='day') = payload, 'Conflict overwrote the punch';
   assert (select count(*) from public.attendance_changes where issue is not null) = 1, 'Proposal was lost';
 
-  for edit in 1..4 loop
+  for edit in 1..6 loop
     declare correction_id uuid := gen_random_uuid();
     begin
       payload := payload || jsonb_build_object('inAt', 1799030700000 + edit * 60000);
       attempt := public.ontime_write(correction_id, 'correction', correction_id::text, current_revision,
         jsonb_build_object('date', '2027-01-04', 'day', payload, 'at', action_at,
           'actionMonth', action_month, 'reason', 'Synthetic attendance test'));
-      if edit < 4 then
+      if edit <= 5 then
         assert attempt->>'issue' is null, 'Eligible correction was rejected';
         current_revision := (attempt->>'revision')::bigint;
       else
-        assert attempt->>'issue' = 'Monthly correction limit reached', 'Fourth correction was accepted';
+        assert attempt->>'issue' = 'Monthly correction limit reached', 'Sixth correction was accepted';
       end if;
     end;
   end loop;
-  assert (select count(*) from public.attendance_records where kind='correction') = 3, 'Correction count mismatch';
+  assert (select count(*) from public.attendance_records where kind='correction') = 5, 'Correction count mismatch';
 end $$;
 select set_config('request.jwt.claim.sub', '789011e4-caa1-4bfd-b097-76c11abe44b2', true);
 do $$
@@ -66,14 +66,14 @@ begin
     jsonb_build_object('date', date_key, 'inAt', stamp));
   assert attempt->>'issue' is null, 'Boundary setup failed';
   rev := (attempt->>'revision')::bigint;
-  for n in 0..3 loop
+  for n in 0..5 loop
     correction_id := gen_random_uuid();
     payload := jsonb_build_object('date', date_key,
       'day', jsonb_build_object('date', date_key, 'inAt', stamp + (n + 1) * 60000),
-      'at', case when n < 3 then before_at else after_at end,
-      'actionMonth', case when n < 3 then '2020-12' else '2021-01' end,
+      'at', case when n < 5 then before_at else after_at end,
+      'actionMonth', case when n < 5 then '2020-12' else '2021-01' end,
       'reason', 'Synthetic month boundary');
-    if n = 3 then
+    if n = 5 then
       begin
         perform public.ontime_write(gen_random_uuid(), 'correction', gen_random_uuid()::text, rev,
           payload || '{"actionMonth":"2020-12"}');
@@ -86,6 +86,10 @@ begin
     assert attempt->>'issue' is null, 'Correct India-time month unexpectedly rejected';
     rev := (attempt->>'revision')::bigint;
   end loop;
+  assert (select count(*) from public.attendance_records where kind='correction'
+    and body->>'actionMonth'='2020-12') = 5, 'Previous month lost its five accepted corrections';
+  assert (select count(*) from public.attendance_records where kind='correction'
+    and body->>'actionMonth'='2021-01') = 1, 'First correction after rollover was not saved';
 end $$;
 select 'passed: isolation, retry, conflict preservation, correction quota and India-time rollover' as result;
 rollback;

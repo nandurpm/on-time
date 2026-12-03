@@ -18,6 +18,8 @@ Create a GitHub environment named `release` with secrets `SIGNING_KEYSTORE_BASE6
 ## Default attendance rules
 The work calendar uses Asia/Kolkata. Monday–Friday is 08:15–17:00 and Saturday is 08:15–15:30. Local clock minutes determine the arrival band. The first three late arrivals through 08:20 use the first allowance. Later arrivals through 08:30 can use the second set of three. The second allowance can also cover earlier arrivals after the first set runs out. Allowances reset each calendar month.
 
+Punch corrections require a reason and are limited to five per account per calendar month. The correction quota resets at midnight India time (Asia/Kolkata) on the first of the month.
+
 Arrivals from 08:31 through 11:29 and from 11:31 through 12:30 count as half-days. The 11:30 exception requires a punch-out strictly after 16:00. The ordinary punch-in cutoff is 12:30 inclusive. Early departure before 14:00 on weekdays or 12:45 on Saturday can reduce attendance. One-hour and two-hour permissions are separate monthly entitlements and apply only to early departure. Working until 18:00 on a weekday meets the one-hour overtime minimum. Saturday overtime at 15:30 with a one-hour minimum is provisional. C-OFF conversion needs a user-defined policy.
 
 ## Device acceptance

@@ -15,9 +15,9 @@ class CorrectionQuotaTest {
     }
 
     @Test fun correctionAllowanceNeverDisplaysNegative() {
-        assertEquals(3, CorrectionQuota.remaining(0))
-        assertEquals(1, CorrectionQuota.remaining(2))
-        assertEquals(0, CorrectionQuota.remaining(3))
-        assertEquals(0, CorrectionQuota.remaining(4))
+        assertEquals(5, CorrectionQuota.remaining(0))
+        assertEquals(1, CorrectionQuota.remaining(4))
+        assertEquals(0, CorrectionQuota.remaining(5))
+        assertEquals(0, CorrectionQuota.remaining(6))
     }
 }
