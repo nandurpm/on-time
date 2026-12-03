@@ -29,12 +29,13 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     var monthText by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
     val month = YearMonth.parse(monthText)
     var selected by rememberSaveable { mutableStateOf(today.toString()) }
+    var calendar by rememberSaveable { mutableStateOf(true) }
     var filter by rememberSaveable { mutableStateOf("All") }
     var dialog by remember { mutableStateOf("") }
     val byDate = all.associateBy { it.date }
     val holidayMap = holidays.filter { it.enabled }.associateBy { it.date }
     val leaveMap = leaves.groupBy { it.date }
-    val workdays = (settings["workingDays"] ?: "1,2,3,4,5,6").split(",")
+    val workdays = (settings["workingDays"] ?: "1,2,3,4,5,6").split(",").map(String::trim)
     val dates = (1..month.lengthOfMonth()).map { month.atDay(it) }
     fun label(date: LocalDate): String {
         val key = date.toString()
@@ -46,6 +47,19 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             key in holidayMap -> holidayMap.getValue(key).name
             date.dayOfWeek.value.toString() !in workdays -> "Weekly off"
             else -> "No entry"
+        }
+    }
+    fun tint(date: LocalDate): Color? {
+        val key = date.toString()
+        val day = byDate[key]
+        return when {
+            day?.status == "HALF_DAY" -> Orange
+            day?.late == true -> Orange
+            day?.inAt != null -> Green
+            key in holidayMap -> Rose
+            !leaveMap[key].isNullOrEmpty() -> Blue
+            date.dayOfWeek.value.toString() !in workdays -> Purple
+            else -> null
         }
     }
     val filtered =
@@ -84,8 +98,26 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { PageTitle("Attendance history") }
         item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                BrandHeader()
+                SkylineHeader("Attendance History", month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (calendar) {
+                        Button({ calendar = true }, Modifier.weight(1f)) { Text("Calendar") }
+                        OutlinedButton({ calendar = false }, Modifier.weight(1f)) { Text("Entries") }
+                    } else {
+                        OutlinedButton({ calendar = true }, Modifier.weight(1f)) { Text("Calendar") }
+                        Button({ calendar = false }, Modifier.weight(1f)) { Text("Entries") }
+                    }
+                }
+                if (!calendar) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton({ navigate(-1) }) { Text("Previous month") }
+                    TextButton({ navigate(1) }) { Text("Next month") }
+                }
+            }
+        }
+        if (calendar) item {
             Section(month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = { navigate(-1) }) { Text("Previous") }
@@ -114,7 +146,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                             Modifier.weight(1f)
                                 .height(42.dp)
                                 .background(
-                                    if (date == chosen) Blue else Color.Transparent,
+                                    if (date == chosen) Blue else date?.let { tint(it)?.copy(alpha = .13f) } ?: Color.Transparent,
                                     RoundedCornerShape(12.dp),
                                 )
                                 .clickable(
@@ -145,11 +177,17 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         }
                     }
                 }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    StatusPill("Present", Green)
+                    StatusPill("Late / half-day", Orange)
+                    StatusPill("Weekly off", Purple)
+                    StatusPill("Holiday", Rose)
+                }
             }
         }
         item {
             Section(chosen.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))) {
-                Detail("Status", label(chosen))
+                StatusPill(label(chosen), tint(chosen) ?: Blue)
                 Detail("Punch In", displayTime(rec?.inAt, zone))
                 Detail("Punch Out", displayTime(rec?.outAt, zone))
                 rec?.let {
@@ -184,6 +222,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 }
             }
         }
+        item { Text("Attendance entries", style = MaterialTheme.typography.titleLarge) }
         item {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
@@ -216,9 +255,17 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(date.format(DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)))
-                    Text(label(date), color = Muted)
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)))
+                        StatusPill(label(date), tint(date) ?: Blue)
+                    }
+                    val record = byDate[date.toString()]
+                    if (record?.inAt != null) {
+                        Detail("In ${displayTime(record.inAt, zone)}  ·  Out ${displayTime(record.outAt, zone)}",
+                            duration(record.workedMinutes))
+                    }
                 }
             }
         }

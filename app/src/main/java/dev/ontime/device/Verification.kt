@@ -1,7 +1,6 @@
 package dev.ontime.device
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
@@ -36,11 +35,7 @@ fun verifyPunch(activity: FragmentActivity, enabled: Boolean, onResult: (Boolean
             onResult(false, "Device biometrics unavailable. Review your verification settings.")
             return
         }
-        AlertDialog.Builder(activity).setTitle("Use manual punch?")
-            .setMessage("Device biometrics are unavailable. You enabled manual fallback on this phone.")
-            .setPositiveButton("Punch manually") { _, _ -> onResult(true, "Manual punch") }
-            .setNegativeButton("Cancel") { _, _ -> onResult(false, "Cancelled") }
-            .setOnCancelListener { onResult(false, "Cancelled") }.show()
+        onResult(true, "Manual fallback")
         return
     }
     val callback = object : BiometricPrompt.AuthenticationCallback() {

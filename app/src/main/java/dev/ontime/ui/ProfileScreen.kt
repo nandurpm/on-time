@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -61,7 +63,7 @@ fun ProfileScreen(
     val holidays by store.holidays.collectAsState(initial = emptyList())
     val cloudState by
         remember(activity) { Cloud.status(activity) }.collectAsState(initial = "Local storage")
-    var section by rememberSaveable { mutableStateOf("") }
+    var section by rememberSaveable { mutableStateOf(if (Cloud.email(activity) == null) "Cloud account" else "") }
     var edit by remember { mutableStateOf<PolicyField?>(null) }
     var addHoliday by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
@@ -85,23 +87,40 @@ fun ProfileScreen(
         contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { PageTitle("Profile & settings") }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BrandHeader()
+                SkylineHeader("Profile & Settings", "Your account, hours and attendance rules")
+            }
+        }
         item {
             Section(profile.name.ifBlank { "Personal profile" }) {
-                Text(
-                    listOf(profile.company, profile.designation)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · ")
-                        .ifBlank { "Personal attendance reference" },
-                    color = Muted,
-                )
+                if (profile.photo.isNotBlank()) ProfilePhoto(profile.photo)
+                val details = listOf(profile.designation, profile.company).filter { it.isNotBlank() }
+                if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Muted)
+                if (profile.phone.isNotBlank()) Detail("Phone number", profile.phone)
+                StatusPill(if (Cloud.email(activity) == null) "Local profile" else "Cloud account connected",
+                    if (Cloud.email(activity) == null) Blue else Green)
             }
         }
         sections.forEach { title ->
             item {
-                Section(title) {
-                    TextButton(onClick = { section = if (section == title) "" else title }) {
-                        Text(if (section == title) "Close" else "Manage")
+                Section(if (title == "Cloud account") "Email & GitHub sign-in" else title) {
+                    val description = when (title) {
+                        "Personal details" -> "Name, phone and profile photo"
+                        "Work schedule & rules" -> "Shift times and attendance policy"
+                        "Work calendar" -> "Holidays and weekly schedule"
+                        "Device settings" -> "Fingerprint, location, reminders and updates"
+                        "Cloud account" -> if (Cloud.email(activity) == null) "Sign in or connect your cloud account" else cloudState
+                        else -> "Export or restore attendance data"
+                    }
+                    TextButton(
+                        onClick = { section = if (section == title) "" else title },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(description, Modifier.weight(1f), color = Muted)
+                        Text(if (section == title) "⌃" else "›", fontWeight = FontWeight.Bold)
                     }
                     if (section == title)
                         when (title) {
@@ -240,11 +259,9 @@ fun ProfileScreen(
                                 val email = Cloud.email(activity)
                                 Text(email ?: "Local profile", color = Ink)
                                 Text(cloudState, color = Muted)
-                                if (email == null)
-                                    Button(onClick = { run("") { Cloud.signIn(activity) } }) {
-                                        Text("Connect GitHub")
-                                    }
-                                else {
+                                if (email == null) {
+                                    SignInForm(activity) {}
+                                } else {
                                     Button(
                                         onClick = { run("Sync requested") { Cloud.sync(activity) } }
                                     ) {
@@ -402,7 +419,7 @@ fun ProfileScreen(
             title = { Text("Delete cloud account?") },
             text = {
                 Text(
-                    "This permanently deletes the signed-in account and its cloud attendance records. Attendance history stays on this device. Your GitHub account is unaffected."
+                    "This permanently deletes the signed-in account and its cloud attendance records. Attendance history stays on this device. Your external sign-in account is unaffected."
                 )
             },
             confirmButton = {
