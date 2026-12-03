@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -107,6 +108,9 @@ object Updater {
                 "APK signing identity does not match this installation"
             }
             require(version(archive.versionName.orEmpty()) == version(release.tag)) { "APK version does not match release" }
+            require(PackageInfoCompat.getLongVersionCode(archive) > PackageInfoCompat.getLongVersionCode(installed)) {
+                "APK version code is not newer than this installation"
+            }
             val target = File(dir, "$expected.apk")
             if (!temp.renameTo(target)) error("Could not save verified APK")
             target

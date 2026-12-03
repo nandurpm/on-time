@@ -27,3 +27,10 @@ The debug APK uses package ID `dev.ontime`, version `0.1.0` and minimum Android 
 Follow [cloud setup](cloud.md) to enable GitHub and allow the app redirect. Use two disposable GitHub identities on two devices to check account isolation, offline reconnect, concurrent edits, manual resolution and account deletion. The SQL regression tests use synthetic identities in transactions and leave no test rows.
 
 For production signing, create the GitHub environment `release` and add `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_ALIAS` and `SIGNING_KEY_PASSWORD`. Keep the keystore and credentials private and reuse the same production signing identity for every update.
+
+
+## Signed-update release gate
+
+Run **Signed release** against `main`, select a newer version (for example `v0.1.2`), and leave **Publish** unchecked to build a same-key candidate without changing the public update feed. Android build codes are derived from the version tag, with a reserved base of 100000 above early pilot APK codes. Verify that the candidate code is higher than installed pilot builds.
+
+On a test phone or emulator, install the prior signed APK and create a sample local attendance record. After the candidate is checked, publish from the same main commit and version. Reopen the prior app, check the banner (or use the manual check when testing an older app), download the update, and approve the Android installer. Reopen Home and History to confirm the new version and the preserved record. A successful GitHub build alone does not verify this flow.

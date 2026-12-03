@@ -19,6 +19,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.ontime.data.Store
+import dev.ontime.ui.Blue
+import dev.ontime.ui.Muted
+import dev.ontime.ui.PaleBlue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
@@ -49,7 +52,7 @@ fun DeviceSettings() {
         Reminders.schedule(context)
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Punch verification", style = MaterialTheme.typography.titleMedium)
+        DeviceSettingHeading("Punch verification", "Choose how punches are verified on this phone.")
         Toggle("Verify with phone biometrics", biometric) {
             biometric = it
             prefs.prefs.edit().putBoolean("biometric", it).apply()
@@ -66,7 +69,7 @@ fun DeviceSettings() {
             }
         }
         HorizontalDivider()
-        Text("Offline reminders", style = MaterialTheme.typography.titleMedium)
+        DeviceSettingHeading("Offline reminders", "Set the alerts you want, even without a connection.")
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             TextButton(onClick = { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow notifications") }
         }
@@ -194,7 +197,7 @@ private fun UpdateControl(automaticActivity: FragmentActivity? = null) {
         return
     }
 
-    Text("App updates", style = MaterialTheme.typography.titleMedium)
+    DeviceSettingHeading("App updates", "Check for a newer signed version from GitHub Releases.")
     OutlinedButton(enabled = !busy, onClick = {
         busy = true
         scope.launch {
@@ -239,5 +242,19 @@ private fun UpdateActions(
     }
     apk?.let { file ->
         Button(onClick = { onInstall(file) }) { Text("Install update") }
+    }
+}
+
+@Composable
+private fun DeviceSettingHeading(title: String, description: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = PaleBlue,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Blue, style = MaterialTheme.typography.titleSmall)
+            Text(description, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
