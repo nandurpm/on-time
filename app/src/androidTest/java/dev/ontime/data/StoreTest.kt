@@ -48,14 +48,53 @@ class StoreTest {
         Assert.assertTrue(store.pending().isEmpty())
         Assert.assertEquals(1,store.blockedCount.first())
     }
+    @Test fun monthReplayKeepsClosedLegacyDayButUpgradesOpenDayOnPunchOut() = runBlocking {
+        val dao = db.records()
+        val legacyClosed = Day(date = "2026-12-02", inAt = epoch(LocalDateTime.parse("2026-12-02T08:02")),
+            outAt = epoch(LocalDateTime.parse("2026-12-02T16:23")), status = "FULL_DAY", workedMinutes = 501)
+        val legacyOpen = Day(date = "2026-12-03", inAt = epoch(LocalDateTime.parse("2026-12-03T08:02")),
+            rules = """{"weekdayEnd":"16:30"}""")
+        dao.put(legacyClosed)
+        dao.put(legacyOpen)
+        current = LocalDateTime.parse("2026-12-03T16:23")
+        store.punchOut()
+        Assert.assertEquals(legacyClosed, dao.day(legacyClosed.date))
+        val newClosed = requireNotNull(dao.day(legacyOpen.date))
+        Assert.assertEquals("HALF_DAY", newClosed.status)
+        Assert.assertTrue(newClosed.rules.contains("departurePolicyVersion"))
+        Assert.assertTrue(newClosed.rules.contains("16:30"))
+
+        store.correct(legacyClosed.date, requireNotNull(legacyClosed.inAt) + 60_000, legacyClosed.outAt, "Adjusted arrival")
+        Assert.assertEquals("FULL_DAY", dao.day(legacyClosed.date)?.status)
+        Assert.assertEquals(newClosed, dao.day(legacyOpen.date))
+    }
+
+    @Test fun halfDayCanBeCoveredByCreditedCompOffWithoutChangingAttendanceUnits() = runBlocking {
+        val dao = db.records()
+        dao.put(Day(date = "2026-12-02", inAt = epoch(LocalDateTime.parse("2026-12-02T08:15")),
+            outAt = epoch(LocalDateTime.parse("2026-12-02T17:00")), isHoliday = true, extraWork = "C-OFF",
+            rules = """{"coffMinutesPerDay":"900"}"""))
+        current = LocalDateTime.parse("2026-12-03T08:02")
+        store.punchIn()
+        current = LocalDateTime.parse("2026-12-03T16:23")
+        store.punchOut()
+        val date = current.toLocalDate()
+        Assert.assertEquals("HALF_DAY", dao.day(date.toString())?.status)
+        Assert.assertTrue(store.leave.first().isEmpty())
+        store.recordLeave(date.toString(), "C-OFF", 1)
+        Assert.assertEquals("HALF_DAY", dao.day(date.toString())?.status)
+        Assert.assertEquals(1, store.leave.first().single().halfDays)
+        Assert.assertEquals(0.0, compOffRemaining(date, store.days.first(), store.leave.first()), 0.0)
+    }
+
     @Test fun failedOrFutureCorrectionsRollBackAndLimitIsAtomic() = runBlocking {
         val start=LocalDateTime.parse("2026-12-02T08:14")
         val end=start.withHour(17)
-        for(i in 0..2) store.correct("2026-12-02",epoch(start.plusMinutes(i.toLong())),epoch(end),"Timesheet review")
-        Assert.assertTrue(runCatching { store.correct("2026-12-02",epoch(start),epoch(end),"Fourth edit") }.isFailure)
-        Assert.assertEquals(3,store.corrections.first().size)
-        Assert.assertEquals(3,store.pendingCount.first())
-        Assert.assertEquals(epoch(start.plusMinutes(2)),store.days.first().single().inAt)
+        for(i in 0..4) store.correct("2026-12-02",epoch(start.plusMinutes(i.toLong())),epoch(end),"Timesheet review")
+        Assert.assertTrue(runCatching { store.correct("2026-12-02",epoch(start),epoch(end),"Sixth edit") }.isFailure)
+        Assert.assertEquals(5,store.corrections.first().size)
+        Assert.assertEquals(5,store.pendingCount.first())
+        Assert.assertEquals(epoch(start.plusMinutes(4)),store.days.first().single().inAt)
     }
     @Test fun correctionQuotaResetsAtIndiaMidnightEvenWithADifferentWorkZone() = runBlocking {
         store.setting("timezone", "America/Los_Angeles")
@@ -63,13 +102,13 @@ class StoreTest {
         val date = LocalDate.parse("2026-12-30")
         val punch = date.atTime(8, 15).atZone(workZone).toInstant().toEpochMilli()
         current = LocalDateTime.parse("2026-12-31T23:59")
-        repeat(3) { store.correct(date.toString(), punch + it * 60_000, null, "Before reset") }
+        repeat(5) { store.correct(date.toString(), punch + it * 60_000, null, "Before reset") }
         Assert.assertTrue(runCatching {
-            store.correct(date.toString(), punch + 180_000, null, "Fourth attempt")
+            store.correct(date.toString(), punch + 300_000, null, "Sixth attempt")
         }.exceptionOrNull()?.message?.contains("Monthly correction limit") == true)
         current = LocalDateTime.parse("2027-01-01T00:00")
-        store.correct(date.toString(), punch + 180_000, null, "After reset")
-        Assert.assertEquals(mapOf("2026-12" to 3, "2027-01" to 1),
+        store.correct(date.toString(), punch + 300_000, null, "After reset")
+        Assert.assertEquals(mapOf("2026-12" to 5, "2027-01" to 1),
             store.corrections.first().groupingBy { it.actionMonth }.eachCount())
     }
 

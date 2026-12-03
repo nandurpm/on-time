@@ -9,7 +9,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.unit.dp
@@ -127,58 +130,76 @@ fun Dashboard(
             )
             Text(holiday?.name ?: if (off) "Weekly off" else "Shift  $start – $end", color = Muted)
             if (recordedIn) Detail("Punch In", displayTime(day?.inAt, zone))
-            if (complete) Detail("Punch Out", displayTime(day?.outAt, zone))
-            if (!complete) Text(
-                if (recordedIn) "Next: Punch Out" else "Next: Punch In",
-                color = Muted, style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        if (off && !complete) {
-            Section("Extra work") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("OT", "C-OFF").forEach { selection ->
-                        FilterChip(extra == selection, { extra = selection }, { Text(selection) })
+            if (complete) {
+                Detail("Punch Out", displayTime(day?.outAt, zone))
+            } else {
+                val isPunchIn = !recordedIn
+                val punchLabel = if (isPunchIn) "Punch In" else "Punch Out"
+                val waitingForChoice = off && extra !in listOf("OT", "C-OFF")
+                val enabled = !busy && !verifying && !waitingForChoice
+                val selectedPermission = permission.takeIf { it in available } ?: 0
+
+                if (off) {
+                    Text("Choose how to count this extra workday.", color = Muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("OT", "C-OFF").forEach { selection ->
+                            FilterChip(extra == selection, { extra = selection }, { Text(selection) },
+                                enabled = !busy && !verifying)
+                        }
                     }
                 }
-            }
-        }
-        if (recordedIn && !complete && !off && available.isNotEmpty()) {
-            Section("Early-departure permission") {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (listOf(0) + available).forEach { minutes ->
-                        FilterChip(permission == minutes, { permission = minutes }, {
-                            Text(if (minutes == 0) "None" else "${minutes / 60}h")
-                        })
+                if (recordedIn && !off && available.isNotEmpty()) {
+                    Text("Early-departure permission", style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        (listOf(0) + available).forEach { minutes ->
+                            FilterChip(selectedPermission == minutes, { permission = minutes }, {
+                                Text(if (minutes == 0) "None" else "${minutes / 60}h")
+                            }, enabled = !busy && !verifying)
+                        }
                     }
                 }
-            }
-        }
-        if (!complete) {
-            val punchLabel = if (recordedIn) "Punch Out" else "Punch In"
-            val waitingForChoice = off && extra !in listOf("OT", "C-OFF")
-            val enabled = !busy && !verifying && !waitingForChoice
-            if (swipeMode) {
-                SwipePunchAction(punchLabel, enabled) { punch(!recordedIn) }
-            }
-            Button(
-                onClick = { punch(!recordedIn) }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp),
-            ) {
-                Text(if (recordedIn) "↪" else "↦", style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.clearAndSetSemantics {})
-                Spacer(Modifier.width(10.dp))
+
+                val summary = when {
+                    verifying -> "Waiting for punch verification…"
+                    busy -> "Saving the punch…"
+                    waitingForChoice -> "Choose OT or C-OFF to continue."
+                    isPunchIn -> "Next: Punch In · Saves the current time."
+                    !off && early > 0L && selectedPermission == 0 ->
+                        "Early Punch Out without permission counts as a half-day."
+                    !off && selectedPermission > 0 ->
+                        "Punch Out with ${selectedPermission / 60}-hour early-departure permission."
+                    else -> "Next: Punch Out · Saves the current time."
+                }
                 Text(
-                    when {
-                        verifying -> "Verifying…"
-                        busy -> "Saving…"
-                        swipeMode -> "Tap to $punchLabel"
-                        else -> punchLabel
-                    },
-                    fontWeight = FontWeight.Bold,
+                    summary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (!off && recordedIn && early > 0L && selectedPermission == 0) Orange else Muted,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-            }
-            if (waitingForChoice) Text("Choose OT or C-OFF first.", color = Muted)
-            FilterChip(
+                Button(
+                    onClick = { punch(isPunchIn) }, enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp),
+                ) {
+                    Text(if (isPunchIn) "↦" else "↪", style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.clearAndSetSemantics {})
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        when {
+                            verifying -> "Verifying…"
+                            busy -> "Saving…"
+                            swipeMode -> "Tap to $punchLabel"
+                            else -> punchLabel
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (swipeMode) {
+                    SwipePunchAction(punchLabel, enabled) { punch(isPunchIn) }
+                }
+                FilterChip(
                     selected = swipeMode,
                     onClick = {
                         swipeMode = !swipeMode
@@ -186,7 +207,8 @@ fun Dashboard(
                     },
                     label = { Text("Swipe mode") },
                     enabled = !busy && !verifying,
-            )
+                )
+            }
         }
         ReminderHealthNotice()
         Section("Punch verification") {

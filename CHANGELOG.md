@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+- Raise the monthly punch-correction limit from three to five on Android and Supabase. Existing corrections still count, and the quota resets at the start of the month in India time.
+- Count unapproved departure before the scheduled shift end as a half-day on new punch-outs. Prior closed days keep their recorded policy.
+- Show early departure and half-day C-OFF separately in History; apply available C-OFF explicitly without changing the punch times.
+- Move the punch action into Today’s status and add a movable swipe handle, inline summary, and an accessible tap fallback.
+
 ## 0.1.3
 - A single full-width punch action, optional swipe with tap fallback, and clearer saved times.
 - Device dark theme, adaptive Home metrics, and more accessible attendance and report labels.
