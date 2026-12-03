@@ -223,8 +223,9 @@ fun ProfileScreen(
                                                 )
                                             }
                                     }
+                                    if (conflict.kind == "missing") Text("No cloud record for this edit")
                                     OutlinedButton(onClick = { conflictStream = conflict.stream }) {
-                                        Text("Review cloud copy")
+                                        Text("Review conflict")
                                     }
                                 }
                                 if (archived.isNotEmpty()) {
@@ -374,11 +375,11 @@ fun ProfileScreen(
     conflictStream?.let { stream ->
         AlertDialog(
             onDismissRequest = { conflictStream = null },
-            title = { Text("Use cloud copy?") },
+            title = { Text("Resolve sync conflict?") },
             text = {
-                Text(
-                    "The cloud copy replaces this local record. Your pending local edits will be archived for review."
-                )
+                val missing = conflicts.any { it.stream == stream && it.kind == "missing" }
+                Text(if (missing) "This edit remains available in the archive. The unresolved record will be removed from your attendance ledger."
+                    else "The cloud copy replaces this local record. Your pending local edits will be archived for review.")
             },
             confirmButton = {
                 TextButton(

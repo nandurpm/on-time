@@ -115,6 +115,19 @@ class StoreTest {
         Assert.assertEquals(0, closed.coffHalfDays)
     }
 
+    @Test fun rejectingACorrectionWithoutACloudRecordRetainsItsProposal() = runBlocking {
+        val date = "2026-12-02"
+        val start = epoch(LocalDateTime.parse("${date}T08:15"))
+        store.correct(date, start, null, "Missed punch")
+        val edit = store.pending().single()
+        store.stageConflict("missing", edit.stream, "{}", 0)
+        store.block(edit.id, "Monthly correction limit reached")
+        store.acceptRemote(edit.stream)
+        Assert.assertTrue(store.days.first().isEmpty())
+        Assert.assertTrue(store.corrections.first().isEmpty())
+        Assert.assertEquals(edit.payload, store.archived.first().single().payload)
+    }
+
     @Test fun rejectedPunchLeavesNoPartialRecord() = runBlocking {
         current=current.withHour(13)
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)

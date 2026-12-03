@@ -215,9 +215,27 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                     for (m in pending) {
                         val payload = JSONObject().put("p_id",m.id).put("p_kind",m.kind).put("p_key",m.key)
                             .put("p_base",m.baseRevision).put("p_body",JSONObject(m.payload))
-                        val reply = JSONObject(request("/rest/v1/rpc/ontime_write",Cloud.access(c),payload))
-                        if (!reply.isNull("issue")) store.block(m.id,reply.getString("issue"))
-                        else store.ack(m.id,reply.getLong("revision"))
+                        val token = Cloud.access(c)
+                        val reply = JSONObject(request("/rest/v1/rpc/ontime_write", token, payload))
+                        if (reply.isNull("issue")) {
+                            store.ack(m.id, reply.getLong("revision"))
+                        } else {
+                            val (kind, key) = m.stream.split('/', limit = 2)
+                            val path = Uri.parse("/rest/v1/attendance_records").buildUpon()
+                                .appendQueryParameter("select", "body,revision")
+                                .appendQueryParameter("kind", "eq.$kind")
+                                .appendQueryParameter("record_key", "eq.$key")
+                                .build().toString()
+                            val canonical = JSONArray(request(path, token)).optJSONObject(0)
+                            if (canonical == null) {
+                                store.stageConflict("missing", m.stream, "{}", 0)
+                            } else {
+                                store.stageConflict(kind, key, canonical.getJSONObject("body").toString(),
+                                    canonical.getLong("revision"))
+                            }
+                            // Leave the mutation retryable until its resolution entry is durable.
+                            store.block(m.id, reply.getString("issue"))
+                        }
                     }
                     pending = store.pending()
                 }
