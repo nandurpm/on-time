@@ -59,9 +59,10 @@ fun Dashboard(
     val monthly = days.filter { it.date.startsWith(month) }
     val recordedIn = day?.inAt != null
     val complete = day?.outAt != null
-    var confirm by remember { mutableStateOf<String?>(null) }
-    var permission by remember { mutableIntStateOf(0) }
-    var extra by remember { mutableStateOf("") }
+    var permission by remember(today, day?.inAt) { mutableIntStateOf(0) }
+    var extra by remember(today, day?.inAt, day?.extraWork) {
+        mutableStateOf(day?.extraWork.orEmpty())
+    }
     var verifying by remember { mutableStateOf(false) }
     val early =
         runCatching {
@@ -72,6 +73,31 @@ fun Dashboard(
             .getOrDefault(0)
     val available =
         listOf(60, 120).filter { early in 1..it && monthly.none { d -> d.permissionMinutes == it } }
+    fun savePunch(isIn: Boolean) {
+        if (busy || verifying || (if (isIn) recordedIn else !recordedIn || complete)) return
+        val action = if (isIn) "Punch In" else "Punch Out"
+        val classification = if (off) extra else ""
+        if (off && classification !in listOf("OT", "C-OFF")) return
+        val selectedPermission = if (!isIn && !off && permission in available) permission else 0
+        verifying = true
+        val prefs = DevicePrefs(activity)
+        verifyPunch(activity, prefs.biometric) { allowed, note ->
+            if (!allowed) run(note) {}
+            else
+                run("$action saved on this device") {
+                    val timestamp = System.currentTimeMillis()
+                    val location = if (prefs.gps) captureLocation(activity) else null
+                    val fix =
+                        location?.let {
+                            Fix(it.latitude, it.longitude, it.accuracy, it.time)
+                        }
+                    if (isIn) store.punchIn(fix, timestamp, classification)
+                    else store.punchOut(selectedPermission, classification, fix, timestamp)
+                    Reminders.schedule(activity)
+                }
+            verifying = false
+        }
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -126,24 +152,43 @@ fun Dashboard(
                 )
             if (complete)
                 Detail("Attendance", human(day!!.status) + if (day.late) " · Late" else "")
+            if (!complete && off) {
+                Text("Classify this extra working day")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("OT", "C-OFF").forEach { choice ->
+                        FilterChip(
+                            selected = extra == choice,
+                            onClick = { extra = choice },
+                            enabled = !busy && !verifying,
+                            label = { Text(choice) },
+                        )
+                    }
+                }
+            } else if (recordedIn && !complete && available.isNotEmpty()) {
+                Text("Early departure permission (optional)")
+                (listOf(0) + available).forEach { choice ->
+                    FilterChip(
+                        selected = choice == permission || (choice == 0 && permission !in available),
+                        onClick = { permission = choice },
+                        enabled = !busy && !verifying,
+                        label = {
+                            Text(if (choice == 0) "No permission" else "${choice / 60}-hour permission")
+                        },
+                    )
+                }
+            }
+            val ready = !busy && !verifying && (!off || extra in listOf("OT", "C-OFF"))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = {
-                        extra = ""
-                        confirm = "Punch In"
-                    },
-                    enabled = !recordedIn && !busy && !verifying,
+                    onClick = { savePunch(isIn = true) },
+                    enabled = !recordedIn && ready,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("Punch In")
                 }
                 Button(
-                    onClick = {
-                        permission = 0
-                        extra = day?.extraWork.orEmpty()
-                        confirm = "Punch Out"
-                    },
-                    enabled = recordedIn && !complete && !busy && !verifying,
+                    onClick = { savePunch(isIn = false) },
+                    enabled = recordedIn && !complete && ready,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("Punch Out")
@@ -191,70 +236,5 @@ fun Dashboard(
                     .getOrDefault("Review leave records"),
             )
         }
-    }
-    confirm?.let { action ->
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            title = { Text(action) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Record $action for today?")
-                    if (off) {
-                        Text("Classify this extra working day")
-                        listOf("OT", "C-OFF").forEach {
-                            FilterChip(
-                                selected = extra == it,
-                                onClick = { extra = it },
-                                label = { Text(it) },
-                            )
-                        }
-                    } else if (action == "Punch Out" && available.isNotEmpty()) {
-                        Text("Use an early departure permission?")
-                        (listOf(0) + available).forEach {
-                            FilterChip(
-                                selected = permission == it,
-                                onClick = { permission = it },
-                                label = {
-                                    Text(
-                                        if (it == 0) "Save without permission"
-                                        else "${it/60}-hour permission"
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !off || extra.isNotEmpty(),
-                    onClick = {
-                        confirm = null
-                        verifying = true
-                        val prefs = DevicePrefs(activity)
-                        verifyPunch(activity, prefs.biometric) { allowed, note ->
-                            verifying = false
-                            if (!allowed) run(note) {}
-                            else
-                                run("$action saved on this device") {
-                                    val timestamp = System.currentTimeMillis()
-                                    val location =
-                                        if (prefs.gps) captureLocation(activity) else null
-                                    val fix =
-                                        location?.let {
-                                            Fix(it.latitude, it.longitude, it.accuracy, it.time)
-                                        }
-                                    if (action == "Punch In") store.punchIn(fix, timestamp, extra)
-                                    else store.punchOut(permission, extra, fix, timestamp)
-                                    Reminders.schedule(activity)
-                                }
-                        }
-                    },
-                ) {
-                    Text("Confirm")
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
-        )
     }
 }
