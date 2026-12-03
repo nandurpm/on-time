@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -198,18 +199,21 @@ internal fun ReminderHealthNotice(showHealthy: Boolean = false) {
     }
 }
 
+private const val UPDATE_CHECK_GAP_MS = 5 * 60_000L
+
 @Composable
-internal fun AvailableUpdateNotice(activity: FragmentActivity) {
-    UpdateControl(automaticActivity = activity)
+internal fun AvailableUpdateNotice(activity: FragmentActivity, updateRequest: Int) {
+    UpdateControl(automaticActivity = activity, updateRequest = updateRequest)
 }
 
 @Composable
-private fun UpdateControl(automaticActivity: FragmentActivity? = null) {
+private fun UpdateControl(automaticActivity: FragmentActivity? = null, updateRequest: Int = 0) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var release by remember { mutableStateOf<Release?>(null) }
     var apk by remember { mutableStateOf<File?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var downloadsFinished by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
     val download: (Release) -> Unit = { next ->
         if (!busy) {
@@ -225,6 +229,7 @@ private fun UpdateControl(automaticActivity: FragmentActivity? = null) {
                     message = e.localizedMessage ?: "Download failed. Try again."
                 } finally {
                     busy = false
+                    downloadsFinished++
                 }
             }
         }
@@ -236,40 +241,85 @@ private fun UpdateControl(automaticActivity: FragmentActivity? = null) {
         }.getOrElse { it.localizedMessage ?: "Installer unavailable" }
     }
     if (automaticActivity != null) {
+        val alertPrefs = remember(context) { UpdateAlerts.preferences(context) }
+        var handledRequest by remember { mutableIntStateOf(0) }
+        var displayedRequest by remember { mutableIntStateOf(0) }
+        var popupTag by rememberSaveable { mutableStateOf<String?>(null) }
+        var checkOnResume by remember { mutableStateOf(false) }
+        var lastCheck by remember { mutableLongStateOf(-UPDATE_CHECK_GAP_MS) }
         DisposableEffect(automaticActivity) {
-            var lastCheck = -5 * 60_000L
             val lifecycle = automaticActivity.lifecycle
             val observer = LifecycleEventObserver { _, event ->
-                val now = SystemClock.elapsedRealtime()
-                if (event == Lifecycle.Event.ON_RESUME && release == null && !busy &&
-                    now - lastCheck >= 5 * 60_000L
-                ) {
-                    lastCheck = now
-                    busy = true
-                    scope.launch {
-                        try {
-                            release = Updater.check(context)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            // An offline or unavailable feed must not interfere with attendance.
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }
+                if (event == Lifecycle.Event.ON_RESUME) checkOnResume = true
+                if (event == Lifecycle.Event.ON_PAUSE) checkOnResume = false
             }
             lifecycle.addObserver(observer)
             onDispose { lifecycle.removeObserver(observer) }
         }
-        if (release == null) return
+        // A failed check must not interfere with attendance or discard a known release.
+        LaunchedEffect(checkOnResume, updateRequest, downloadsFinished) {
+            val openedFromNotification = updateRequest > handledRequest
+            if (!checkOnResume || busy) return@LaunchedEffect
+            val now = SystemClock.elapsedRealtime()
+            if (!openedFromNotification && now - lastCheck < UPDATE_CHECK_GAP_MS) return@LaunchedEffect
+            val previousCheck = lastCheck
+            lastCheck = now
+            try {
+                val current = Updater.check(context)
+                if (current?.tag != release?.tag) {
+                    apk = null
+                    message = ""
+                }
+                release = current
+                if (openedFromNotification && current == null) message = ""
+            } catch (e: CancellationException) {
+                lastCheck = previousCheck
+                throw e
+            } catch (_: Exception) {
+                if (openedFromNotification && release == null) message = "Could not check for updates. Try again in Profile."
+            }
+            release?.let { UpdateAlerts.publish(context, it.tag) }
+            if (openedFromNotification) handledRequest = updateRequest
+        }
+        LaunchedEffect(release?.tag, handledRequest, checkOnResume) {
+            val next = release ?: return@LaunchedEffect
+            if (!checkOnResume) return@LaunchedEffect
+            // The OS notification can reopen the update even after choosing Later.
+            val tapped = handledRequest > 0 &&
+                handledRequest != displayedRequest &&
+                handledRequest == updateRequest
+            if (tapped || alertPrefs.getString(UpdateAlerts.POPUP_DISMISSED_TAG, null) != next.tag) {
+                popupTag = next.tag
+            }
+            if (tapped) displayedRequest = handledRequest
+        }
+        val next = release
+        if (next != null && popupTag == next.tag && checkOnResume) {
+            val close = {
+                alertPrefs.edit().putString(UpdateAlerts.POPUP_DISMISSED_TAG, next.tag).apply()
+                popupTag = null
+            }
+            AlertDialog(
+                onDismissRequest = close,
+                title = { Text("ON TIME update available") },
+                text = { Text("Version ${next.tag.removePrefix("v")} is ready to download.") },
+                confirmButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        close()
+                        if (apk == null) download(next)
+                    }) { Text(if (apk == null) "Download update" else "View update") }
+                },
+                dismissButton = { TextButton(onClick = close) { Text("Later") } },
+            )
+        }
+        if (next == null && message.isBlank()) return
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ) {
             Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("ON TIME ${release?.tag} available", style = MaterialTheme.typography.titleSmall)
+                next?.let { Text("ON TIME ${it.tag} available", style = MaterialTheme.typography.titleSmall) }
                 UpdateActions(release, apk, busy, message, showNotes = false,
                     onDownload = download, onInstall = install,
                 )
