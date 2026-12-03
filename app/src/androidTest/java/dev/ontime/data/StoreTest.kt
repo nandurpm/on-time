@@ -242,6 +242,37 @@ class StoreTest {
         Assert.assertEquals(edit.payload, store.archived.first().single().payload)
     }
 
+    @Test fun offlinePermissionClaimsConvergeInWorkDateOrder() = runBlocking {
+        val gson = com.google.gson.Gson()
+        val earlier = "2026-12-01"
+        val later = "2026-12-02"
+        fun claim(date: String) = Day(date = date,
+            inAt = epoch(LocalDateTime.parse("${date}T08:15")),
+            outAt = epoch(LocalDateTime.parse("${date}T16:15")),
+            permissionMinutes = 60, rules = """{"departurePolicyVersion":"2"}""")
+        Assert.assertTrue(store.applyRemote("day", later, gson.toJson(claim(later)), 1))
+        Assert.assertTrue(store.applyRemote("day", earlier, gson.toJson(claim(earlier)), 2))
+        val days = store.days.first().associateBy { it.date }
+        Assert.assertEquals(60, days.getValue(earlier).permissionMinutes)
+        Assert.assertEquals(0, days.getValue(later).permissionMinutes)
+        Assert.assertEquals("HALF_DAY", days.getValue(later).status)
+        Assert.assertNotNull(days.getValue(later).outAt)
+        Assert.assertEquals(60, org.json.JSONObject(days.getValue(later).rules).optInt("unappliedPermissionMinutes"))
+    }
+
+    @Test fun cancellingOverlappingLeaveKeepsPunches() = runBlocking {
+        val date = current.toLocalDate().toString()
+        store.recordLeave(date, "CL", 1)
+        store.punchIn()
+        current = current.withHour(17).withMinute(0)
+        store.punchOut()
+        Assert.assertTrue(store.days.first().single().hasLeaveConflict(store.leave.first().single()))
+        store.cancelLeave(date)
+        Assert.assertTrue(store.leave.first().isEmpty())
+        Assert.assertNotNull(store.days.first().single().outAt)
+        Assert.assertTrue(store.pending().any { it.kind == "setting" })
+    }
+
     @Test fun rejectedPunchLeavesNoPartialRecord() = runBlocking {
         current=current.withHour(13)
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)

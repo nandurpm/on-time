@@ -39,6 +39,7 @@ fun Dashboard(
     zone: ZoneId,
     busy: Boolean,
     run: RunAction,
+    openHistory: (String) -> Unit,
 ) {
     val profile by store.profile.collectAsState(initial = Profile())
     val days by store.days.collectAsState(initial = emptyList())
@@ -238,6 +239,14 @@ fun Dashboard(
                 SwipePunchAction(punchLabel, enabled, onAccessiblePunch = { accessiblePunch = isPunchIn }) {
                     punch(isPunchIn)
                 }
+            }
+        }
+        val priorOpen = days.filter { it.date < today.toString() && it.inAt != null && it.outAt == null }
+            .maxByOrNull { it.date }
+        priorOpen?.let { entry ->
+            Section("Missing Punch Out") {
+                Text(entry.date, color = Muted)
+                TextButton(onClick = { openHistory(entry.date) }) { Text("Review in History") }
             }
         }
         ReminderHealthNotice()

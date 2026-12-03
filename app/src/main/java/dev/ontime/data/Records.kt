@@ -14,6 +14,9 @@ data class Day(@PrimaryKey val date:String, val id:String=uid(), val inAt:Long?=
     val zone:String="Asia/Kolkata", val inLocation:String?=null,val outLocation:String?=null,
     val secondShift:Boolean=false,val coffValidThrough:String?=null, val rules:String="{}",val isHoliday:Boolean=false)
 
+internal fun Day.hasLeaveConflict(leave: Leave): Boolean =
+    outAt != null && (status != "HALF_DAY" || leave.halfDays != 1)
+
 data class Fix(val latitude:Double,val longitude:Double,val accuracy:Float,val capturedAt:Long)
 
 @Entity(tableName="profiles")

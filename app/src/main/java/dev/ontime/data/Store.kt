@@ -13,6 +13,7 @@ import com.google.gson.reflect.TypeToken
 import dev.ontime.domain.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import java.time.*
 
 /** A database transaction covers every record edit and its durable outbox entry. */
@@ -23,12 +24,21 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     val profile = dao.profile().map { it ?: Profile() }
     val settings = dao.settings().map { rows -> rows.associate { it.name to it.value } }
     val holidays = dao.holidays()
-    val leave = dao.leaves()
+    val leave = dao.leaves().combine(settings) { rows, values -> rows.filterNot { it.isCancelled(values) } }
     val corrections = dao.corrections()
     val pendingCount = dao.count()
     val blockedCount = dao.blockedCount()
     val conflicts=dao.conflicts()
     val archived=dao.archive()
+
+    private fun Leave.isCancelled(values: Map<String, String>) = values["cancelledLeave/$id"] == date
+
+    private suspend fun activeLeaves() = config().let { values -> dao.allLeaves().filterNot { it.isCancelled(values) } }
+
+    suspend fun cancelLeave(date: String) = db.withTransaction {
+        val entry = requireNotNull(activeLeaves().firstOrNull { it.date == date }) { "Leave is already removed." }
+        setting("cancelledLeave/${entry.id}", entry.date)
+    }
 
     private suspend fun config() = dao.settingsNow().associate { it.name to it.value }
     private fun zone(values:Map<String,String>) = ZoneId.of(values["timezone"] ?: "Asia/Kolkata")
@@ -113,7 +123,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val now=eventTime(eventAt)
         val date=at(now,zone(v)).toLocalDate()
         require(dao.day(date.toString())==null) { "Punch In already recorded." }
-        require(dao.allLeaves().none { it.date==date.toString() && it.halfDays==2 }) { "A full-day leave is recorded for today." }
+        require(activeLeaves().none { it.date==date.toString() && it.halfDays==2 }) { "A full-day leave is recorded for today." }
         val day = newDay(date, now, v)
         val policy = policy(v, date)
         val special = day.isHoliday || date.dayOfWeek !in policy.workingDays
@@ -180,10 +190,12 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             val end=row.outAt?.let { at(it,zone) }
             require(start.toLocalDate()==day && (end==null || end.toLocalDate()==day && end.toInstant()>=start.toInstant())) { "Both punches must be on the work date and in order." }
             val p=policy(v,day)
-            val savedPermission=Permission.values().firstOrNull { it.minutes==row.permissionMinutes }
-            val permission=if(row.date==reassessPermissionFor) savedPermission?.takeIf {
-                end!=null && it in AttendanceEngine.eligiblePermissions(day,end.toLocalTime(),used,p)
-            } else savedPermission
+            // Replay requests by work date so independent offline claims converge.
+            val requestedMinutes = v["unappliedPermissionMinutes"]?.toIntOrNull() ?: row.permissionMinutes
+            val requested = Permission.values().firstOrNull { it.minutes == requestedMinutes }
+            val permission = requested?.takeIf {
+                end != null && it in AttendanceEngine.eligiblePermissions(day, end.toLocalTime(), used, p)
+            }
             val extra=when(row.extraWork) { "OT" -> ExtraWork.OT; "C-OFF" -> ExtraWork.C_OFF; else -> null }
             val shift = v["punchShift"]?.let { PunchShift.valueOf(it) }
             val elapsed = end?.let { Duration.between(start.toInstant(),it.toInstant()) }
@@ -192,10 +204,14 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             val conversion=v["coffMinutesPerDay"]?.toIntOrNull()
             val credits=if(extra==ExtraWork.C_OFF && conversion!=null && conversion>0)
                 (result.workedMinutes*2/conversion).toInt() else 0
+            val unapplied = requested != null && result.permission == null && row.date != reassessPermissionFor
+            val updatedRules = if (unapplied) v + ("unappliedPermissionMinutes" to requestedMinutes.toString())
+                else v - "unappliedPermissionMinutes"
             val updated=row.copy(status=result.status.name,late=result.late,workedMinutes=result.workedMinutes.toInt(),
                 otMinutes=result.overtimeMinutes.toInt(),allowance=when(result.allowance) { Allowance.FIRST->1; Allowance.SECOND->2;null->0 },
                 secondShift=result.secondShift,coffHalfDays=credits,
-                permissionMinutes=if (row.date==reassessPermissionFor) result.permission?.minutes ?: 0 else row.permissionMinutes,
+                permissionMinutes=result.permission?.minutes ?: 0,
+                rules=if (updatedRules == v) row.rules else json.toJson(updatedRules),
                 coffValidThrough=if(credits>0) v["coffExpiryDays"]?.toLongOrNull()?.let { day.plusDays(it).toString() } else null)
             if(updated!=row) dao.put(updated)
             used=used.withDay(result)
@@ -228,7 +244,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             outLocation=if(old?.outAt==outAt) old?.outLocation else null)
         dao.put(row)
         recalculate(day,reassessPermissionFor=date)
-        dao.allLeaves().firstOrNull { it.date==date }?.let { existing ->
+        activeLeaves().firstOrNull { it.date==date }?.let { existing ->
             require(existing.halfDays==1 && dao.day(date)?.status=="HALF_DAY") {
                 "The corrected punches overlap recorded leave."
             }
@@ -248,7 +264,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(type in setOf("CL","C-OFF","LOP") && halfDays in 1..2)
         val day=dao.day(date)
         require(day==null || (day.status=="HALF_DAY" && halfDays==1)) { "Leave overlaps recorded attendance." }
-        val existing=dao.allLeaves()
+        val existing=activeLeaves()
         require(existing.none { it.date==date }) { "Leave already exists for this date." }
         val row=Leave(date,type,halfDays)
         val entries=(existing+row).map { LeaveEntry(LocalDate.parse(it.date),
