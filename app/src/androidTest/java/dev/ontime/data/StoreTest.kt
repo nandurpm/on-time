@@ -198,7 +198,9 @@ class StoreTest {
             } finally {
                 reopenedDb.close()
             }
-            store.restore(backup)
+            // Older version-1 backups predate the immutable punch event list.
+            val legacyBackup = org.json.JSONObject(backup).apply { remove("punchEvents") }.toString()
+            store.restore(legacyBackup)
             Assert.assertEquals(1, store.pendingCount.first())
             Assert.assertEquals(epoch(current.withHour(8).withMinute(15)), store.days.first().single().inAt)
         } finally {
@@ -206,8 +208,16 @@ class StoreTest {
         }
     }
 
+    @Test fun shiftChoiceDoesNotBypassCustomPunchInCutoff() = runBlocking {
+        store.setting("latestStart", "11:00")
+        current = LocalDateTime.parse("2026-12-04T11:15")
+        val result = runCatching { store.punchIn(shift = dev.ontime.domain.PunchShift.SECOND_SHIFT) }
+        Assert.assertTrue(result.isFailure)
+        Assert.assertTrue(store.days.first().isEmpty())
+    }
+
     @Test fun sundayClassificationSurvivesUntilPunchOut() = runBlocking {
-        current = LocalDateTime.parse("2026-12-06T08:15")
+        current = LocalDateTime.parse("2026-12-06T14:15")
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
         store.punchIn(extraWork = "C-OFF")
         Assert.assertEquals("C-OFF", store.days.first().single().extraWork)
