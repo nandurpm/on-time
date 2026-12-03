@@ -73,20 +73,26 @@ class StoreTest {
         val databaseName = "persistence-${uid()}.db"
         fun open() = Room.databaseBuilder(context, LocalDb::class.java, databaseName).build()
         try {
-            val backup = open().use { disk ->
-                val writer = Store(disk, testClock)
+            val firstDb = open()
+            val backup = try {
+                val writer = Store(firstDb, testClock)
                 val results = List(2) { async { runCatching { writer.punchIn() } } }.awaitAll()
                 Assert.assertEquals(1, results.count { it.isSuccess })
                 writer.backup()
+            } finally {
+                firstDb.close()
             }
             current = current.withHour(17).withMinute(0)
-            open().use { disk ->
-                val reopened = Store(disk, testClock)
+            val reopenedDb = open()
+            try {
+                val reopened = Store(reopenedDb, testClock)
                 Assert.assertEquals(1, reopened.pendingCount.first())
                 Assert.assertNull(reopened.days.first().single().outAt)
                 reopened.punchOut()
                 Assert.assertEquals("FULL_DAY", reopened.days.first().single().status)
                 Assert.assertEquals(2, reopened.pendingCount.first())
+            } finally {
+                reopenedDb.close()
             }
             store.restore(backup)
             Assert.assertEquals(1, store.pendingCount.first())
@@ -94,6 +100,19 @@ class StoreTest {
         } finally {
             context.deleteDatabase(databaseName)
         }
+    }
+
+    @Test fun sundayClassificationSurvivesUntilPunchOut() = runBlocking {
+        current = LocalDateTime.parse("2026-12-06T08:15")
+        Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
+        store.punchIn(extraWork = "C-OFF")
+        Assert.assertEquals("C-OFF", store.days.first().single().extraWork)
+        current = current.plusHours(2)
+        store.punchOut()
+        val closed = store.days.first().single()
+        Assert.assertEquals("EXTRA_WORK", closed.status)
+        Assert.assertEquals(120, closed.workedMinutes)
+        Assert.assertEquals(0, closed.coffHalfDays)
     }
 
     @Test fun rejectedPunchLeavesNoPartialRecord() = runBlocking {
