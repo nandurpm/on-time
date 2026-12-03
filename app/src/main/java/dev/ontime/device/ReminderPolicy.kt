@@ -3,11 +3,18 @@ package dev.ontime.device
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalTime
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import com.google.gson.JsonParser
+import dev.ontime.data.Day
+import dev.ontime.domain.PunchShift
+import dev.ontime.domain.SECOND_SHIFT_WORK_MINUTES
 
 internal enum class Reminder(val label: String, val defaultTime: String, val defaultEnabled: Boolean = true) {
     FIRST("Morning reminder", "08:05"), URGENT("Urgent morning reminder", "08:12"),
     OUT("Weekday punch out", "17:00"), SAT("Saturday punch out", "15:30"),
-    SECOND("Second-shift punch out", "16:01", false), HOLIDAY("Holiday greeting", "08:05")
+    SECOND("Second-shift punch out", "16:01"), HOLIDAY("Holiday greeting", "08:05")
 }
 
 
@@ -32,6 +39,7 @@ internal fun morningTimeAllowed(kind: Reminder, time: LocalTime, settings: Map<S
     !kind.isMorning || time < morningCutoff(settings)
 
 internal fun effectiveReminderTime(kind: Reminder, settings: Map<String, String>, saved: String?): LocalTime? {
+    if (kind == Reminder.SECOND) return null // Scheduled from the saved punch, not a daily time.
     val configured = saved?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
         ?: (when (kind) {
             Reminder.OUT -> settings["weekdayEnd"]
@@ -67,4 +75,25 @@ internal fun shouldNotify(
         Reminder.SECOND -> punchedIn && !punchedOut && secondShift
         Reminder.HOLIDAY -> false
     }
+}
+
+internal fun secondShiftTarget(inAt: Instant, breakMinutes: Int): Instant =
+    inAt.plus(Duration.ofMinutes(SECOND_SHIFT_WORK_MINUTES + breakMinutes.coerceAtLeast(0)))
+
+internal fun secondShiftReminderInstant(day: Day): Instant? {
+    val arrival = day.inAt?.let(Instant::ofEpochMilli) ?: return null
+    if (!day.secondShift) return null
+    val rules = JsonParser.parseString(day.rules).asJsonObject
+    if (rules.get("punchShift")?.asString == PunchShift.SECOND_SHIFT.name) {
+        return secondShiftTarget(arrival, rules.get("breakMinutes")?.asString?.toIntOrNull() ?: 0)
+    }
+    // Preserve the applicable policy for open records created before shift selection existed.
+    val date = LocalDate.parse(day.date)
+    val legacyEnd = LocalTime.parse(rules.get("secondShiftEnd")?.asString ?: "16:00").plusMinutes(1)
+    val saturday = date.dayOfWeek == DayOfWeek.SATURDAY
+    val regularEnd = LocalTime.parse(rules.get(if (saturday) "saturdayEnd" else "weekdayEnd")?.asString
+        ?: if (saturday) "15:30" else "17:00")
+    val requireRegularEnd = day.outAt == null || (rules.get("departurePolicyVersion")?.asString?.toIntOrNull() ?: 1) >= 2
+    return date.atTime(if (requireRegularEnd) maxOf(legacyEnd, regularEnd) else legacyEnd)
+        .atZone(ZoneId.of(day.zone)).toInstant()
 }

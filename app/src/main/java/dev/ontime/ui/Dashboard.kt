@@ -10,7 +10,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -19,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import dev.ontime.data.*
 import dev.ontime.device.*
+import dev.ontime.domain.PunchShift
+import dev.ontime.domain.requiresShiftChoice
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -38,6 +39,7 @@ fun Dashboard(
     busy: Boolean,
     run: RunAction,
 ) {
+    val profile by store.profile.collectAsState(initial = Profile())
     val days by store.days.collectAsState(initial = emptyList())
     val leaves by store.leave.collectAsState(initial = emptyList())
     val holidays by store.holidays.collectAsState(initial = emptyList())
@@ -71,12 +73,14 @@ fun Dashboard(
         Duration.between(now.toLocalTime().withSecond(0).withNano(0), LocalTime.parse(end)).toMinutes()
     }.getOrDefault(0L)
     val permissionsLeft = listOf(60, 120).filter { n -> monthly.none { it.permissionMinutes == n } }
-    val available = permissionsLeft.filter { early in 1L..it.toLong() }
+    val savedShift = storedRules?.optString("punchShift")
+    val chosenShift = savedShift == PunchShift.SECOND_SHIFT.name || savedShift == PunchShift.HALF_DAY.name
+    val target = day?.let(::secondShiftReminderInstant)
+    val available = if (chosenShift) emptyList() else permissionsLeft.filter { early in 1L..it.toLong() }
+    var askShift by remember(today) { mutableStateOf(false) }
     val prefs = DevicePrefs(activity)
     val haptic = LocalHapticFeedback.current
-    var swipeMode by remember {
-        mutableStateOf(prefs.prefs.getBoolean("swipe_to_punch", false))
-    }
+    var accessiblePunch by remember(today) { mutableStateOf<Boolean?>(null) }
     val lateUsed = monthly.count { it.allowance == 1 || it.allowance == 2 }
     val lateLimit = (settings["firstLimit"]?.toIntOrNull() ?: 3) + (settings["secondLimit"]?.toIntOrNull() ?: 3)
     val clUsed = leaves.filter { it.date.startsWith(today.year.toString()) && it.type == "CL" }
@@ -85,8 +89,12 @@ fun Dashboard(
     val workMinutes = if (complete) day!!.workedMinutes
         else day?.inAt?.let { ((now.toInstant().toEpochMilli() - it) / 60000).toInt().coerceAtLeast(0) } ?: 0
 
-    fun punch(isIn: Boolean) {
+    fun punch(isIn: Boolean, shift: PunchShift = PunchShift.REGULAR) {
         if (busy || verifying || (if (isIn) recordedIn else !recordedIn || complete)) return
+        if (isIn && !off && shift == PunchShift.REGULAR && requiresShiftChoice(ZonedDateTime.now(zone).toLocalTime())) {
+            askShift = true
+            return
+        }
         val choice = extra.takeIf { off }.orEmpty()
         if (off && choice.isEmpty()) {
             run("Choose OT or C-OFF for this day.") {}
@@ -103,7 +111,7 @@ fun Dashboard(
                     val fix = if (prefs.gps) captureLocation(activity)?.let {
                         Fix(it.latitude, it.longitude, it.accuracy, it.time)
                     } else null
-                    if (isIn) store.punchIn(fix, timestamp, choice)
+                    if (isIn) store.punchIn(fix, timestamp, choice, shift)
                     else store.punchOut(permissionMinutes, choice, fix, timestamp)
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     Reminders.schedule(activity)
@@ -111,6 +119,24 @@ fun Dashboard(
             }
             verifying = false
         }
+    }
+
+    if (askShift) AlertDialog(
+        onDismissRequest = { askShift = false },
+        title = { Text("Choose attendance for this punch") },
+        text = { Text("Second Shift needs 8 hours 15 minutes of work for a full day. Half Day stays a half-day.") },
+        confirmButton = { TextButton(onClick = { askShift = false; punch(true, PunchShift.SECOND_SHIFT) }) { Text("Second Shift") } },
+        dismissButton = { TextButton(onClick = { askShift = false; punch(true, PunchShift.HALF_DAY) }) { Text("Half Day") } },
+    )
+
+    accessiblePunch?.let { isIn ->
+        AlertDialog(
+            onDismissRequest = { accessiblePunch = null },
+            title = { Text(if (isIn) "Confirm Punch In" else "Confirm Punch Out") },
+            text = { Text("This will record the current time.") },
+            confirmButton = { TextButton(onClick = { accessiblePunch = null; punch(isIn) }) { Text("Confirm") } },
+            dismissButton = { TextButton(onClick = { accessiblePunch = null }) { Text("Cancel") } },
+        )
     }
 
     Column(
@@ -122,13 +148,20 @@ fun Dashboard(
             now.format(clockFormat), "●  Live time",
             today.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)),
             eyebrow = deviceGreeting(now.toInstant()),
+            person = profile.name,
+            company = profile.company,
         )
         Section("Today’s status") {
             StatusPill(
                 if (complete) human(day!!.status) else if (recordedIn) "Punched in" else "Not punched in",
                 if (recordedIn) Green else Blue,
             )
-            Text(holiday?.name ?: if (off) "Weekly off" else "Shift  $start – $end", color = Muted)
+            Text(holiday?.name ?: when {
+                off -> "Weekly off"
+                target != null -> "Second Shift · Full day at ${target.atZone(zone).format(clockFormat)}"
+                savedShift == PunchShift.HALF_DAY.name -> "Half Day selected"
+                else -> "Shift  $start – $end"
+            }, color = Muted)
             if (recordedIn) Detail("Punch In", displayTime(day?.inAt, zone))
             if (complete) {
                 Detail("Punch Out", displayTime(day?.outAt, zone))
@@ -167,6 +200,9 @@ fun Dashboard(
                     busy -> "Saving the punch…"
                     waitingForChoice -> "Choose OT or C-OFF to continue."
                     isPunchIn -> "Next: Punch In · Saves the current time."
+                    target != null && now.toInstant() < target ->
+                        "Punching out before 8 hours 15 minutes of work counts as a half-day."
+                    chosenShift -> "Next: Punch Out · Saves the current time."
                     !off && early > 0L && selectedPermission == 0 ->
                         "Early Punch Out without permission counts as a half-day."
                     !off && selectedPermission > 0 ->
@@ -179,35 +215,9 @@ fun Dashboard(
                     color = if (!off && recordedIn && early > 0L && selectedPermission == 0) Orange else Muted,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Button(
-                    onClick = { punch(isPunchIn) }, enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp),
-                ) {
-                    Text(if (isPunchIn) "↦" else "↪", style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.clearAndSetSemantics {})
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        when {
-                            verifying -> "Verifying…"
-                            busy -> "Saving…"
-                            swipeMode -> "Tap to $punchLabel"
-                            else -> punchLabel
-                        },
-                        fontWeight = FontWeight.Bold,
-                    )
+                SwipePunchAction(punchLabel, enabled, onAccessiblePunch = { accessiblePunch = isPunchIn }) {
+                    punch(isPunchIn)
                 }
-                if (swipeMode) {
-                    SwipePunchAction(punchLabel, enabled) { punch(isPunchIn) }
-                }
-                FilterChip(
-                    selected = swipeMode,
-                    onClick = {
-                        swipeMode = !swipeMode
-                        prefs.prefs.edit().putBoolean("swipe_to_punch", swipeMode).apply()
-                    },
-                    label = { Text("Swipe mode") },
-                    enabled = !busy && !verifying,
-                )
             }
         }
         ReminderHealthNotice()

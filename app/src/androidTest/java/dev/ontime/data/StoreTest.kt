@@ -121,6 +121,21 @@ class StoreTest {
         Assert.assertEquals(1,store.pendingCount.first())
     }
 
+    @Test fun chosenSecondShiftSurvivesStoreReplay() = runBlocking {
+        current = LocalDateTime.parse("2026-12-03T11:40")
+        Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
+        store.punchIn(shift=dev.ontime.domain.PunchShift.SECOND_SHIFT)
+        val initial = store.days.first().single()
+        Assert.assertTrue(initial.secondShift)
+        Assert.assertTrue(initial.rules.contains("SECOND_SHIFT"))
+        current = LocalDateTime.parse("2026-12-03T17:00")
+        store.punchOut()
+        Assert.assertEquals("HALF_DAY",store.days.first().single().status)
+        current = LocalDateTime.parse("2026-12-03T20:00")
+        store.correct(initial.date,requireNotNull(initial.inAt),epoch(current.withHour(19).withMinute(55)),"Verified departure")
+        Assert.assertEquals("FULL_DAY",store.days.first().single().status)
+    }
+
     @Test fun failedOrFutureCorrectionsRollBackAndLimitIsAtomic() = runBlocking {
         val start=LocalDateTime.parse("2026-12-02T08:14")
         val end=start.withHour(17)

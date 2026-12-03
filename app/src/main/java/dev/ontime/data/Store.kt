@@ -108,7 +108,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val now=clock.millis()
         return eventAt?.also { require(it in (now-60_000L)..now) { "Punch verification expired. Please verify again." } } ?: now
     }
-    suspend fun punchIn(location:Fix?=null,eventAt:Long?=null,extraWork:String="") = db.withTransaction {
+    suspend fun punchIn(location:Fix?=null,eventAt:Long?=null,extraWork:String="",shift:PunchShift=PunchShift.REGULAR) = db.withTransaction {
         val v=config()
         val now=eventTime(eventAt)
         val date=at(now,zone(v)).toLocalDate()
@@ -119,7 +119,13 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(if (special) extraWork in setOf("OT", "C-OFF") else extraWork.isEmpty()) {
             "Choose OT or C-OFF for this extra workday."
         }
-        val row = day.copy(inLocation = encode(location), extraWork = extraWork)
+        val needsChoice = !special && requiresShiftChoice(at(now,zone(v)).toLocalTime())
+        require(if (needsChoice) shift != PunchShift.REGULAR else shift == PunchShift.REGULAR) {
+            "Punch In crossed a shift cutoff. Tap Punch In again to choose the correct shift."
+        }
+        val snap:Map<String,String> = json.fromJson(day.rules,settingsType)
+        val row = day.copy(inLocation = encode(location), extraWork = extraWork,
+            rules = json.toJson(snap + ("punchShift" to shift.name)))
         dao.put(row)
         recalculate(date)
         enqueuePunch(requireNotNull(dao.day(row.date)))
@@ -140,7 +146,8 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(special || classification.isEmpty())
         require(!special || permissionMinutes==0)
         // Verification can finish after the shift ends. No permission is needed then.
-        val appliedMinutes=if (at(now, ZoneId.of(row.zone)).toLocalTime() >= p.end(date)) 0 else permissionMinutes
+        val chosenWindowShift = rules["punchShift"] in setOf(PunchShift.HALF_DAY.name,PunchShift.SECOND_SHIFT.name)
+        val appliedMinutes=if (chosenWindowShift || at(now, ZoneId.of(row.zone)).toLocalTime() >= p.end(date)) 0 else permissionMinutes
         dao.put(row.copy(outAt=now,outLocation=encode(location),permissionMinutes=appliedMinutes,
             extraWork=classification,rules=if(rules===previousRules) row.rules else json.toJson(rules)))
         recalculate(date)
@@ -173,7 +180,9 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
                 end!=null && it in AttendanceEngine.eligiblePermissions(day,end.toLocalTime(),used,p)
             } else savedPermission
             val extra=when(row.extraWork) { "OT" -> ExtraWork.OT; "C-OFF" -> ExtraWork.C_OFF; else -> null }
-            val result=AttendanceEngine.evaluate(day,start.toLocalTime(),end?.toLocalTime(),used,p,row.isHoliday,permission,extra)
+            val shift = v["punchShift"]?.let { PunchShift.valueOf(it) }
+            val elapsed = end?.let { Duration.between(start.toInstant(),it.toInstant()) }
+            val result=AttendanceEngine.evaluate(day,start.toLocalTime(),end?.toLocalTime(),used,p,row.isHoliday,permission,extra,shift,elapsed.takeIf { shift != null })
             require(result.status!=DayStatus.BLOCKED) { "Normal Punch In closes at ${p.latestStart}." }
             val conversion=v["coffMinutesPerDay"]?.toIntOrNull()
             val credits=if(extra==ExtraWork.C_OFF && conversion!=null && conversion>0)

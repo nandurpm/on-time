@@ -208,6 +208,8 @@ internal fun SkylineHeader(
     subtitle: String,
     detail: String? = null,
     eyebrow: String? = null,
+    person: String = "",
+    company: String = "",
 ) {
     val palette = LocalOnTimePalette.current
     BoxWithConstraints(
@@ -244,6 +246,10 @@ internal fun SkylineHeader(
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (eyebrow != null) StatusPill(eyebrow, Blue)
+            if (person.isNotBlank()) Text(person.trim(), color = Ink,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (company.isNotBlank()) Text(company.trim(), color = Muted,
+                style = MaterialTheme.typography.bodyMedium)
             if (detail != null) Text(detail, color = Muted, style = MaterialTheme.typography.labelLarge)
             Text(title, modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium, color = Ink, fontWeight = FontWeight.ExtraBold)
