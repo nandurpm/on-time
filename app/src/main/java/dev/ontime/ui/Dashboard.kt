@@ -6,11 +6,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
+import dev.ontime.cloud.Cloud
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.horizontalScroll
@@ -35,6 +39,7 @@ internal fun clockFormatFor(context: android.content.Context): DateTimeFormatter
 internal fun formatPunchTime(epoch: Long?, zone: ZoneId, clockFormat: DateTimeFormatter): String =
     epoch?.let { Instant.ofEpochMilli(it).atZone(zone).format(clockFormat) } ?: "—"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Dashboard(
     activity: FragmentActivity,
@@ -43,10 +48,13 @@ fun Dashboard(
     zone: ZoneId,
     busy: Boolean,
     run: RunAction,
+    openProfile: () -> Unit,
     openHistory: (String) -> Unit,
 ) {
     val clockFormat = clockFormatFor(activity)
     fun displayTime(epoch: Long?, workZone: ZoneId) = formatPunchTime(epoch, workZone, clockFormat)
+    val cloud by remember(activity) { Cloud.status(activity) }.collectAsState(initial = "Local storage")
+    val pending by store.pendingCount.collectAsState(initial = 0)
     val profile by store.profile.collectAsState(initial = Profile())
     val days by store.days.collectAsState(initial = emptyList())
     val leaves by store.leave.collectAsState(initial = emptyList())
@@ -162,9 +170,13 @@ fun Dashboard(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        BrandHeader()
+        BrandHeader {
+            IconButton(onClick = openProfile, modifier = Modifier.semantics { contentDescription = "Open profile" }) {
+                ProfileAvatar(profile, 32.dp)
+            }
+        }
         DashboardClock(zone, today, clockFormat, profile)
-        Section("Today’s status") {
+        Section("Today’s attendance") {
             StatusPill(
                 if (complete) human(day!!.status) else if (recordedIn) "Punched in" else if (punchInBlockedReason != null) "Punch In unavailable" else "Not punched in",
                 when {
@@ -179,15 +191,16 @@ fun Dashboard(
                 off -> "Weekly off"
                 target != null -> "Second Shift · Full day at ${target.atZone(zone).format(clockFormat)}"
                 savedShift == PunchShift.HALF_DAY.name -> "Half Day selected"
-                else -> "Shift  $start – $end"
+                else -> "Shift · ${LocalTime.parse(start).format(clockFormat)} – ${LocalTime.parse(end).format(clockFormat)}"
             }, color = Muted)
             if (recordedIn) {
-                Detail("Punch In", displayTime(day?.inAt, zone))
-                Detail("Work time", duration(workMinutes))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MetricTile("Punch in", displayTime(day?.inAt, zone), Green)
+                    if (complete) MetricTile("Punch out", displayTime(day?.outAt, zone), Rose)
+                    MetricTile("Working time", duration(workMinutes), Blue)
+                }
             }
-            if (complete) {
-                Detail("Punch Out", displayTime(day?.outAt, zone))
-            } else {
+            if (!complete) {
                 val isPunchIn = !recordedIn
                 val punchLabel = if (isPunchIn) "Punch In" else "Punch Out"
                 val waitingForChoice = off && extra !in listOf("OT", "C-OFF")
@@ -239,10 +252,12 @@ fun Dashboard(
                     color = if (blockedReason != null || (!off && recordedIn && !chosenShift && beforeShiftEnd && selectedPermission == 0)) Orange else Muted,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (busy || verifying) LinearProgressIndicator(Modifier.fillMaxWidth())
                 SwipePunchAction(
                     punchLabel,
                     if (isPunchIn) PunchSwipeKind.IN else PunchSwipeKind.OUT,
                     enabled,
+                    saving = busy && !verifying,
                     onAccessiblePunch = { accessiblePunch = isPunchIn },
                 ) {
                     punch(isPunchIn)
@@ -272,7 +287,8 @@ fun Dashboard(
             }
             val metrics = listOf(
                 Triple("Work hours", duration(monthly.sumOf { it.workedMinutes }), Blue),
-                Triple("Late used", "$lateUsed / $lateLimit", Orange),
+                Triple("Late allowances used", "$lateUsed / $lateLimit", Orange),
+                Triple("Late allowances left", (lateLimit - lateUsed).coerceAtLeast(0).toString(), Orange),
                 Triple("CL balance", cl.toString().removeSuffix(".0"), Green),
                 Triple("OT hours", duration(monthly.sumOf { it.otMinutes }), Blue),
                 Triple("C-OFF", runCatching {
@@ -293,7 +309,7 @@ fun Dashboard(
         val reminders = listOf(Reminder.FIRST, Reminder.URGENT).filter {
             prefs.prefs.getBoolean("enabled_$it", it.defaultEnabled)
         }
-        var detailsExpanded by remember { mutableStateOf(false) }
+        var detailsExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         Section("Verification and reminders") {
             TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
                 Text(if (detailsExpanded) "Hide details" else "Show details")
@@ -310,6 +326,10 @@ fun Dashboard(
                 }
             }
         }
+        Section("Cloud sync") {
+            Text(cloud, color = Muted)
+            if (pending > 0) Detail("Pending changes", pending.toString())
+        }
     }
 }
 
@@ -321,11 +341,16 @@ private fun DashboardClock(zone: ZoneId, date: LocalDate, format: DateTimeFormat
             delay(1000)
         }
     }
-    SkylineHeader(
-        now.format(format), "Live time",
-        date.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.getDefault())),
-        eyebrow = deviceGreeting(now.toInstant()),
-        person = profile.name,
-        company = profile.company,
-    )
+    Section("") {
+        Text(deviceGreeting(now.toInstant()), color = Muted, style = MaterialTheme.typography.labelLarge)
+        if (profile.name.isNotBlank()) Text(profile.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        val job = listOf(profile.company, profile.designation).filter(String::isNotBlank)
+        if (job.isNotEmpty()) Text(job.joinToString(" · "), color = Muted)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(now.format(format), style = MaterialTheme.typography.displayMedium,
+                fontWeight = FontWeight.Bold, color = Blue, textAlign = TextAlign.Center)
+            Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault())),
+                color = Muted, textAlign = TextAlign.Center)
+        }
+    }
 }

@@ -16,6 +16,7 @@ on:
         default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
@@ -76,6 +77,22 @@ jobs:
             echo "tag=$tag"
             echo "version_code=$version_code"
           } >> "$GITHUB_OUTPUT"
+      - name: Require Android verification for the published revision
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..60}; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?head_sha=$GITHUB_SHA&per_page=30")
+            outcome=$(jq -r '[.workflow_runs[] | select(.event != "pull_request")] | first | .conclusion // empty' <<< "$runs")
+            if [[ "$outcome" == success ]]; then exit 0; fi
+            if [[ -n "$outcome" ]]; then
+              echo "::error::Android verification finished with $outcome"; exit 1
+            fi
+            sleep 15
+          done
+          echo '::error::Required Android verification did not complete'; exit 1
       - name: Check production cloud configuration
         run: |
           for key in SUPABASE_URL SUPABASE_ANON_KEY; do
@@ -115,6 +132,9 @@ jobs:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          MINIMUM_SUPPORTED_VERSION: ${{ vars.MINIMUM_SUPPORTED_VERSION }}
+          FORCE_UPDATE: ${{ vars.FORCE_UPDATE }}
         run: |
           set -euo pipefail
           for setting in STORE SIGNING_STORE_PASSWORD SIGNING_ALIAS SIGNING_KEY_PASSWORD; do
@@ -135,6 +155,57 @@ jobs:
             echo '::error::Unexpected package or release version in signed APK'; exit 1;
           }
           sha256sum ON-TIME.apk > ON-TIME.apk.sha256
+          min_version="${MINIMUM_SUPPORTED_VERSION:-0.1.0}"
+          if ! [[ "$min_version" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+            echo '::error::Minimum version must use MAJOR.MINOR.PATCH'; exit 1
+          fi
+          min_code=1
+          if [[ -n "$MINIMUM_SUPPORTED_VERSION" ]]; then
+            min_code=$(( 100000 + BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
+          fi
+          (( min_code <= EXPECTED_VERSION_CODE )) || exit 1
+          force="${FORCE_UPDATE:-false}"
+          [[ "$force" == true || "$force" == false ]] || exit 1
+          notes=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f "tag_name=$RELEASE_TAG" -f "target_commitish=$GITHUB_SHA" --jq '.body')
+          printf '%s\n' "$notes" > release-notes.md
+          jq -n --arg version "${RELEASE_TAG#v}" --argjson code "$EXPECTED_VERSION_CODE" \
+            --arg min "$min_version" --argjson minCode "$min_code" --argjson force "$force" \
+            --arg notes "$notes" --arg apk "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/ON-TIME.apk" \
+            --arg sha "$(cut -d' ' -f1 ON-TIME.apk.sha256)" --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{latestVersion:$version, latestVersionCode:$code, minimumSupportedVersion:$min,
+              minimumSupportedVersionCode:$minCode, forceUpdate:$force, releaseNotes:$notes,
+              apkUrl:$apk, sha256:$sha, publishedAt:$publishedAt}' > update.json
+          cat > "$RUNNER_TEMP/SignUpdateMetadata.java" <<'JAVA'
+          import java.io.File;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.security.KeyStore;
+          import java.security.PrivateKey;
+          import java.security.Signature;
+
+          class SignUpdateMetadata {
+              public static void main(String[] args) throws Exception {
+                  var store = KeyStore.getInstance(new File(args[0]), System.getenv("SIGNING_STORE_PASSWORD").toCharArray());
+                  var key = (PrivateKey) store.getKey(System.getenv("SIGNING_ALIAS"),
+                      System.getenv("SIGNING_KEY_PASSWORD").toCharArray());
+                  var signature = Signature.getInstance(switch (key.getAlgorithm()) {
+                      case "RSA" -> "SHA256withRSA";
+                      case "EC" -> "SHA256withECDSA";
+                      default -> throw new IllegalArgumentException("Unsupported production signing key");
+                  });
+                  var metadata = Files.readAllBytes(Path.of("update.json"));
+                  signature.initSign(key);
+                  signature.update(metadata);
+                  var digest = signature.sign();
+                  signature.initVerify(store.getCertificate(System.getenv("SIGNING_ALIAS")));
+                  signature.update(metadata);
+                  if (!signature.verify(digest)) throw new IllegalStateException("Metadata signature did not verify");
+                  Files.write(Path.of("update.json.sig"), digest);
+              }
+          }
+          JAVA
+          java "$RUNNER_TEMP/SignUpdateMetadata.java" "$keystore"
       - name: Verify compatibility with the last published APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,21 +247,80 @@ jobs:
               echo '::error::APK version code is not newer than the previous release'; exit 1;
             }
           echo "Previous and new APK signing certificates match. Version code: $old_code → $new_code."
-      - name: Keep signed candidate as workflow artifact
-        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+      - name: Transfer signed release assets
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ON-TIME-signed-candidate
           path: |
             ON-TIME.apk
             ON-TIME.apk.sha256
+            update.json
+            update.json.sig
+            release-notes.md
           if-no-files-found: error
-      - name: Publish signed APK and checksum
-        if: github.event_name == 'push' || inputs.publish
+
+  verify-upgrade:
+    needs: sign
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download signed candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ON-TIME-signed-candidate
+      - name: Download previously published ON TIME APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets')
+          apk=$(jq -er '.[] | select(.name == "ON-TIME.apk") | .browser_download_url' <<< "$assets")
+          checksum=$(jq -er '.[] | select(.name == "ON-TIME.apk.sha256") | .browser_download_url' <<< "$assets")
+          [[ "$apk" == "https://github.com/$GITHUB_REPOSITORY/releases/download/"*"/ON-TIME.apk" ]]
+          [[ "$checksum" == "$apk.sha256" ]]
+          curl --fail --silent --show-error --location --max-time 90 --proto '=https' --proto-redir '=https' "$apk" -o previous.apk
+          curl --fail --silent --show-error --location --max-time 30 --proto '=https' --proto-redir '=https' "$checksum" -o previous.sha256
+          printf '%s  previous.apk\n' "$(cut -d' ' -f1 previous.sha256)" | sha256sum --check
+          sha256sum --check ON-TIME.apk.sha256
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install production upgrade on Android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 29
+          arch: x86_64
+          script: |
+            adb install previous.apk
+            adb shell am start -W -n dev.ontime/.ui.MainActivity
+            sleep 4
+            adb shell pidof dev.ontime
+            adb install -r ON-TIME.apk
+            adb shell am start -W -n dev.ontime/.ui.MainActivity
+            sleep 4
+            adb shell pidof dev.ontime
+            adb shell dumpsys package dev.ontime | grep -F "versionName=$(jq -r .latestVersion update.json)"
+
+  publish:
+    if: github.event_name == 'push' || inputs.publish
+    needs: [build, verify-upgrade]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - name: Download verified release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ON-TIME-signed-candidate
+      - name: Publish signed APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check ON-TIME.apk.sha256
           if [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
             if existing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha 2>"$RUNNER_TEMP/ontime-tag-error"); then
               if [[ "$existing" != "$GITHUB_SHA" ]]; then
@@ -214,4 +344,16 @@ jobs:
               exit 1
             fi
           fi
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ON-TIME.apk ON-TIME.apk.sha256 --verify-tag --generate-notes
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ON-TIME.apk ON-TIME.apk.sha256 update.json update.json.sig --verify-tag --notes-file release-notes.md
+
+      - name: Verify the public download assets
+        run: |
+          set -euo pipefail
+          mkdir published
+          for asset in ON-TIME.apk ON-TIME.apk.sha256 update.json update.json.sig; do
+            curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+              --max-time 90 --proto '=https' --proto-redir '=https' \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$asset" -o "published/$asset"
+            cmp "$asset" "published/$asset"
+          done
+          (cd published && sha256sum --check ON-TIME.apk.sha256)

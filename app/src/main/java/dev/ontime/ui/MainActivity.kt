@@ -6,11 +6,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +29,8 @@ import dev.ontime.cloud.Cloud
 import dev.ontime.data.*
 import dev.ontime.device.AvailableUpdateNotice
 import dev.ontime.device.UpdateAlerts
+import dev.ontime.device.Updater
+import dev.ontime.device.RequiredUpdateScreen
 import dev.ontime.device.Reminders
 import dev.ontime.device.PunchTile
 import dev.ontime.reports.ReportsScreen
@@ -67,9 +73,16 @@ class MainActivity : FragmentActivity() {
         Cloud.sync(this)
         setContent {
             val settings by store.settings.collectAsState(initial = emptyMap())
-            OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true") {
+            OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {
                 val background = Paper.toArgb()
-                SideEffect { window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background)) }
+                val lightBars = Paper.luminance() > .5f
+                SideEffect {
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = lightBars
+                        isAppearanceLightNavigationBars = lightBars
+                    }
+                }
                 App(this, store, settings, updateRequest, punchRequest)
             }
         }
@@ -110,13 +123,29 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
             }
         }
     }
+    val updatePrefs = remember(activity) { Updater.preferences(activity) }
+    var required by remember(activity) { mutableStateOf(Updater.required(activity)) }
+    DisposableEffect(updatePrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == Updater.REQUIRED) required = Updater.required(activity)
+        }
+        updatePrefs.registerOnSharedPreferenceChangeListener(listener)
+        required = Updater.required(activity)
+        onDispose { updatePrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    required?.let { release ->
+        Scaffold(snackbarHost = { SnackbarHost(host) }, contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+            Box(Modifier.padding(padding)) { RequiredUpdateScreen(release, store, run) }
+        }
+        return
+    }
     BackHandler(enabled = welcomed && page != "Home") { page = "Home" }
     val tabState = rememberSaveableStateHolder()
     val pages = listOf("Home", "History", "Reports", "Profile")
     Scaffold(
         containerColor = Paper,
         snackbarHost = { SnackbarHost(host) },
-        topBar = { if (welcomed) AvailableUpdateNotice(activity, updateRequest) },
+        topBar = { AvailableUpdateNotice(activity, updateRequest) },
         bottomBar = {
             if (welcomed)
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -126,12 +155,21 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
                             { historyDate = null; page = label },
                             icon = {
                                 val icon = when (i) {
-                                    0 -> Icons.Filled.Home
-                                    1 -> Icons.Filled.DateRange
-                                    2 -> Icons.AutoMirrored.Filled.List
-                                    else -> Icons.Filled.Person
+                                    0 -> Icons.Outlined.Home
+                                    1 -> Icons.Outlined.DateRange
+                                    3 -> Icons.Outlined.Person
+                                    else -> null
                                 }
-                                Icon(icon, contentDescription = null)
+                                if (icon == null) {
+                                    val tint = LocalContentColor.current
+                                    Canvas(Modifier.size(24.dp)) {
+                                        listOf(.34f, .55f, .78f).forEachIndexed { index, height ->
+                                            val x = size.width * (.22f + index * .28f)
+                                            drawLine(tint, Offset(x, size.height * (1f - height)),
+                                                Offset(x, size.height * .88f), 2.5.dp.toPx(), StrokeCap.Round)
+                                        }
+                                    }
+                                } else Icon(icon, contentDescription = null)
                             },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             colors = NavigationBarItemDefaults.colors(
@@ -153,7 +191,7 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     BrandHeader()
-                    SkylineHeader("Welcome to ON TIME", "Personal Attendance & Punch Tracker")
+                    ScreenHeading("Welcome to ON TIME", "Personal attendance and punch tracker")
                     val enter = {
                         onboarding.edit().putBoolean("done", true).apply()
                         welcomed = true
@@ -170,14 +208,18 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
                 }
                 Crossfade(page, label = "App tab") { target ->
                     tabState.SaveableStateProvider(target) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                         when (target) {
-                            "Home" -> Dashboard(activity, store, settings, zone, active, run) { date ->
+                            "Home" -> Dashboard(activity, store, settings, zone, active, run, openProfile = { page = "Profile" }) { date ->
                                 historyDate = date
                                 page = "History"
                             }
-                            "History" -> History(store, settings, zone, run, historyDate) { historyDate = null }
+                            "History" -> History(store, settings, zone, run, historyDate, isCurrent = page == "History") { historyDate = null }
                             "Reports" -> ReportsScreen(store)
-                            else -> ProfileScreen(activity, store, settings, run)
+                            else -> ProfileScreen(activity, store, settings, run, isCurrent = page == "Profile")
+                        }
+                        }
                         }
                     }
                 }
