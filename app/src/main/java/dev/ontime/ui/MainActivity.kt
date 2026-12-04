@@ -44,6 +44,19 @@ typealias RunAction = (String, suspend () -> Unit) -> Unit
 class MainActivity : FragmentActivity() {
     private var updateRequest by mutableIntStateOf(0)
     private var punchRequest by mutableIntStateOf(0)
+    private var noticeForeground by mutableStateOf(false)
+    private var noticeOpen by mutableIntStateOf(0)
+
+    override fun onStart() {
+        super.onStart()
+        noticeOpen++
+        noticeForeground = true
+    }
+
+    override fun onStop() {
+        noticeForeground = false
+        super.onStop()
+    }
 
     private fun consumeShortcut(intent: Intent?) {
         if (intent?.action == PunchTile.OPEN_PUNCH) {
@@ -75,6 +88,8 @@ class MainActivity : FragmentActivity() {
             val settings by store.settings.collectAsState(initial = emptyMap())
             OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {
                 val background = Paper.toArgb()
+                SideEffect { window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background)) }
+                App(this, store, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
                 val lightBars = Paper.luminance() > .5f
                 SideEffect {
                     window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
@@ -90,7 +105,7 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-private fun App(activity: FragmentActivity, store: Store, settings: Map<String, String>, updateRequest: Int, punchRequest: Int) {
+private fun App(activity: FragmentActivity, store: Store, settings: Map<String, String>, updateRequest: Int, punchRequest: Int, noticeForeground: Boolean, noticeOpen: Int) {
     val onboarding = remember { activity.getSharedPreferences("welcome", 0) }
     var welcomed by remember { mutableStateOf(onboarding.getBoolean("done", false)) }
     var page by rememberSaveable { mutableStateOf("Home") }
@@ -123,6 +138,7 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
             }
         }
     }
+    DailyNotice(activity, noticeForeground, noticeOpen, welcomed && page == "Home" && !active)
     val updatePrefs = remember(activity) { Updater.preferences(activity) }
     var required by remember(activity) { mutableStateOf(Updater.required(activity)) }
     DisposableEffect(updatePrefs) {
