@@ -36,7 +36,7 @@ private fun prefs(c: Context) = c.getSharedPreferences("cloud_state", Context.MO
 private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
 private fun decode(value: String): ByteArray = Base64.decode(value, Base64.NO_WRAP or Base64.URL_SAFE)
 
-private object Vault {
+internal object Vault {
     @Synchronized private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(KEY, null) as? SecretKey)?.let { return it }
@@ -47,14 +47,14 @@ private object Vault {
             generateKey()
         }
     }
-    fun put(c: Context, name: String, data: String) {
+    fun put(c: Context, name: String, data: String, storage: android.content.SharedPreferences = prefs(c)) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val value = encode(cipher.iv) + "." + encode(cipher.doFinal(data.toByteArray(Charsets.UTF_8)))
-        check(prefs(c).edit().putString(name, value).commit()) { "Unable to store the session" }
+        check(storage.edit().putString(name, value).commit()) { "Unable to store encrypted data" }
     }
-    fun get(c: Context, name: String): String? {
-        val value = prefs(c).getString(name, null) ?: return null
+    fun get(c: Context, name: String, storage: android.content.SharedPreferences = prefs(c)): String? {
+        val value = storage.getString(name, null) ?: return null
         val parts = value.split('.', limit = 2)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, decode(parts[0])))

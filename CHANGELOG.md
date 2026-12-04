@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0
+
+- Encrypt new manual and daily backups with a portable passphrase. Older JSON backups can still be restored. Re-enable daily backups with a passphrase after upgrading.
+- Isolate release signing after the unsigned build and pin GitHub Actions.
+- Limit attendance sync writes per account without pruning change history.
+- Preserve tab state and improve narrow-screen layouts, large text, History targets, and export feedback.
+
 ## 2.0.1
 - Keep both punches when offline devices claim the same monthly permission. The earliest eligible work date takes precedence.
 - Flag overlapping leave in History and reports. Cancel the leave from History to restore its balance without changing punches.
