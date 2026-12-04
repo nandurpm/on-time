@@ -9,6 +9,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,8 +31,9 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction, initialDate: String? = null, onDateOpened: () -> Unit = {}) {
+fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction, initialDate: String? = null, isCurrent: Boolean = true, onDateOpened: () -> Unit = {}) {
     val context = LocalContext.current
     val clockFormat = clockFormatFor(context)
     val installedOn = remember(context, zone) {
@@ -52,19 +54,22 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     var monthText by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
     val month = YearMonth.parse(monthText)
     var selected by rememberSaveable { mutableStateOf(today.toString()) }
+    var entryDetails by rememberSaveable { mutableStateOf(false) }
+    var calendar by rememberSaveable { mutableStateOf(true) }
+    androidx.activity.compose.BackHandler(isCurrent && entryDetails) { entryDetails = false }
     LaunchedEffect(initialDate) {
         initialDate?.let { date ->
             monthText = YearMonth.from(LocalDate.parse(date)).toString()
             selected = date
+            entryDetails = !calendar
             onDateOpened()
         }
     }
-    var calendar by rememberSaveable { mutableStateOf(true) }
     var filter by rememberSaveable { mutableStateOf("All") }
     var dialog by remember { mutableStateOf("") }
-    val byDate = all.associateBy { it.date }
-    val holidayMap = holidays.filter { it.enabled }.associateBy { it.date }
-    val leaveMap = leaves.groupBy { it.date }
+    val byDate = remember(all) { all.associateBy { it.date } }
+    val holidayMap = remember(holidays) { holidays.filter { it.enabled }.associateBy { it.date } }
+    val leaveMap = remember(leaves) { leaves.groupBy { it.date } }
     val workdays = (settings["workingDays"] ?: "1,2,3,4,5,6").split(",").map(String::trim)
     val dates = (1..month.lengthOfMonth()).map { month.atDay(it) }
     val trackingStart = remember(installedOn, all, leaves) {
@@ -185,35 +190,39 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         monthText = next.toString()
         selected = next.atDay(1).toString()
     }
+    val calendarState = rememberLazyListState()
+    val entriesState = rememberLazyListState()
+    val detailState = rememberLazyListState()
+    LaunchedEffect(entryDetails, selected) {
+        if (entryDetails) detailState.scrollToItem(0)
+    }
     LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(18.dp),
+        state = if (entryDetails) detailState else if (calendar) calendarState else entriesState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 BrandHeader()
-                SkylineHeader("Attendance History", month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)))
-                val monthRows = all.filter { it.date.startsWith(monthText) }
-                Text("${monthRows.count { it.status == "FULL_DAY" }} present · ${monthRows.count { it.late }} late · ${dates.count { it.toString() in leaveMap }} leave",
-                    color = Muted, style = MaterialTheme.typography.bodyMedium)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (calendar) {
-                        Button({ calendar = true }, Modifier.weight(1f)) { Text("Calendar") }
-                        OutlinedButton({ calendar = false }, Modifier.weight(1f)) { Text("Entries") }
-                    } else {
-                        OutlinedButton({ calendar = true }, Modifier.weight(1f)) { Text("Calendar") }
-                        Button({ calendar = false }, Modifier.weight(1f)) { Text("Entries") }
-                    }
+                ScreenHeading("Attendance", if (entryDetails) "Entry details" else "Calendar and punch records")
+                val monthRows = dates.mapNotNull { byDate[it.toString()] }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusPill("${monthRows.count { it.status == "FULL_DAY" }} present", Green)
+                    StatusPill("${monthRows.count { it.late }} late", Orange)
+                    StatusPill("${monthRows.count { it.status == "HALF_DAY" }} half-day", Orange)
+                    StatusPill("${dates.count { it.toString() in leaveMap }} leave", Blue)
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton({ navigate(-1) }) { Text("Previous month") }
-                    TextButton({ navigate(1) }) { Text("Next month") }
+                if (entryDetails) TextButton(onClick = { entryDetails = false }) { Text("Back to entries") }
+                else {
+                    TwoChoices("Calendar", "Entries", calendar) { calendar = it }
+                    PeriodControl(month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)),
+                        previous = { navigate(-1) }, next = { navigate(1) })
                 }
             }
         }
-        if (calendar) item {
-            Section(month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))) {
+        if (calendar && !entryDetails) item {
+            Section("") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     TextButton(
                         onClick = {
@@ -224,6 +233,11 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         Text("Today")
                     }
                 }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val scrollDates = maxWidth < 336.dp
+                    val gridWidth = maxWidth.coerceAtLeast(336.dp)
+                    Column((if (scrollDates) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                        .width(gridWidth)) {
                 Row {
                     listOf("M", "T", "W", "T", "F", "S", "S").forEach {
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -232,7 +246,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     }
                 }
                 val dateNavigation by rememberUpdatedState<(Long) -> Unit> { navigate(it) }
-                Column(Modifier.pointerInput(Unit) {
+                Column(if (scrollDates) Modifier else Modifier.pointerInput(Unit) {
                     var drag = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { drag = 0f },
@@ -288,7 +302,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     }
                 }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     StatusPill("Present", Green)
                     StatusPill("Late / half-day", Orange)
                     StatusPill("Weekly off", Purple)
@@ -297,7 +313,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             }
         }
 
-        item {
+        if (calendar || entryDetails) item {
             Section(chosen.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))) {
                 StatusPill(label(chosen), tint(chosen) ?: Blue)
                 Detail("Punch In", displayTime(rec?.inAt, recordedZone))
@@ -396,7 +412,11 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 }
             }
         }
-        item { Text("Attendance entries", style = MaterialTheme.typography.titleLarge) }
+        if (!calendar && !entryDetails) {
+        val upcoming = filtered.filter { date ->
+            date > today && date.toString() !in byDate && date.toString() !in leaveMap
+        }
+        val entries = filtered - upcoming.toSet()
         item {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
@@ -423,16 +443,15 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     }
             }
         }
-        if (filtered.isEmpty()) item { Text("No matching entries this month.", color = Muted) }
-        items(filtered, key = { it.toString() }) { date ->
+        if (entries.isEmpty()) item { Text("No matching entries this month.", color = Muted) }
+        items(entries, key = { it.toString() }) { date ->
             Surface(
-                onClick = { selected = date.toString() },
-                shape = RoundedCornerShape(12.dp),
+                onClick = { selected = date.toString(); entryDetails = true },
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)))
                         StatusPill(label(date), tint(date) ?: Blue)
                     }
@@ -440,10 +459,28 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     if (record?.inAt != null) {
                         val savedZone = ZoneId.of(record.zone)
                         Detail("In ${displayTime(record.inAt, savedZone)}  ·  Out ${displayTime(record.outAt, savedZone)}",
-                            duration(record.workedMinutes))
+                            when {
+                                record.outAt != null -> duration(record.workedMinutes)
+                                date == today -> "In progress"
+                                else -> "Incomplete"
+                            })
+                        if (record.late) Text("Late arrival", color = Orange, style = MaterialTheme.typography.bodySmall)
+                        if (corrections.any { it.date == record.date }) Text("Corrected", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
+        }
+        if (upcoming.isNotEmpty()) {
+            item { PageTitle("Upcoming holidays and weekly offs") }
+            items(upcoming.asReversed(), key = { it.toString() }) { date ->
+                Surface(onClick = { selected = date.toString(); entryDetails = true },
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.padding(14.dp)) {
+                        Detail(date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)), label(date))
+                    }
+                }
+            }
+        }
         }
     }
     if (dialog == "correct") {

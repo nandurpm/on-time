@@ -54,12 +54,13 @@ fun ProfileScreen(
     store: Store,
     settings: Map<String, String>,
     run: RunAction,
+    isCurrent: Boolean,
 ) {
     val profile by store.profile.collectAsState(initial = Profile())
     val holidays by store.holidays.collectAsState(initial = emptyList())
     val cloudState by
         remember(activity) { Cloud.status(activity) }.collectAsState(initial = "Local storage")
-    var section by rememberSaveable { mutableStateOf(if (Cloud.email(activity) == null) "Cloud account" else "") }
+    var section by rememberSaveable { mutableStateOf("") }
     var edit by remember { mutableStateOf<PolicyField?>(null) }
     var addHoliday by remember { mutableStateOf(false) }
     var unlink by remember { mutableStateOf(false) }
@@ -71,43 +72,64 @@ fun ProfileScreen(
     val blocked by store.blockedEdits.collectAsState(initial = emptyList())
     val archived by store.archived.collectAsState(initial = emptyList())
     var conflictStream by remember { mutableStateOf<String?>(null) }
-    val sections =
-        listOf(
-            "Personal details",
-            "Work schedule & rules",
-            "Work calendar",
-            "Device settings",
-            "Cloud account",
-            "Backup & restore",
-        )
+    val groups = linkedMapOf(
+        "Account" to listOf("Personal details", "Cloud account"),
+        "Attendance configuration" to listOf("Work schedule & rules", "Work calendar"),
+        "App preferences" to listOf("Biometrics", "Location", "Notifications & reminders", "Appearance", "Backup & restore", "App updates"),
+        "Support" to listOf("Help & support", "About ON TIME"),
+    )
+    androidx.activity.compose.BackHandler(isCurrent && section.isNotEmpty()) { section = "" }
+    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val current = section
+    pages.SaveableStateProvider(current) {
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (current.isEmpty()) {
+            item {
                 BrandHeader()
-                SkylineHeader("Profile & Settings", "Your account, hours and attendance rules")
+                ScreenHeading("Profile & settings", "Manage your account and attendance preferences")
             }
-        }
-        item {
-            Section(profile.name.ifBlank { "Personal profile" }) {
-                if (profile.photo.isNotBlank()) ProfilePhoto(profile.photo)
-                val details = listOf(profile.designation, profile.company).filter { it.isNotBlank() }
-                if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Muted)
-                if (profile.phone.isNotBlank()) Detail("Phone number", profile.phone)
-                StatusPill(if (Cloud.email(activity) == null) "Local profile" else "Cloud account connected",
-                    if (Cloud.email(activity) == null) Blue else Green)
+            item {
+                Section("") {
+                    androidx.compose.foundation.layout.Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        ProfileAvatar(profile, 64.dp)
+                        Text(profile.name.ifBlank { "Personal profile" }, style = MaterialTheme.typography.titleLarge)
+                        val details = listOf(profile.designation, profile.company).filter(String::isNotBlank)
+                        if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Muted)
+                        val connected = Cloud.email(activity) != null
+                        StatusPill(if (connected) "Cloud account connected" else "Local profile", if (connected) Green else Blue)
+                        Cloud.lastSynced(activity).takeIf { connected && it > 0 }?.let {
+                            Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}", color = Muted)
+                        }
+                    }
+                }
             }
+        } else item {
+            TextButton(onClick = { section = "" }) { Text("Back to profile") }
+            PageTitle(current)
         }
-        sections.forEach { title ->
+        groups.forEach { (group, titles) ->
+            if (current.isEmpty()) item { PageTitle(group) }
+            titles.filter { current.isEmpty() || current == it }.forEach { title ->
             item {
                 val description = when (title) {
                     "Personal details" -> "Name, phone and profile photo"
                     "Work schedule & rules" -> "Shift times and attendance policy"
                     "Work calendar" -> "Holidays and weekly schedule"
-                    "Device settings" -> "Fingerprint, location, reminders and updates"
+                    "Biometrics" -> "Fingerprint verification and manual fallback"
+                    "Location" -> "Save location with attendance punches"
+                    "Notifications & reminders" -> "Punch alerts and exact alarm settings"
+                    "Appearance" -> "Light, dark or system theme"
+                    "App updates" -> "Check for signed updates"
+                    "Help & support" -> "Open the project issue tracker"
+                    "About ON TIME" -> "Installed version and project information"
                     "Cloud account" -> if (Cloud.email(activity) == null) "Create an account or sign in" else cloudState
                     else -> "Export or restore attendance data"
                 }
@@ -119,14 +141,16 @@ fun ProfileScreen(
                     "Backup & restore" -> Orange
                     else -> Blue
                 }
-                SettingsSection(
+                if (current.isEmpty()) SettingsSection(
                     title = if (title == "Cloud account") "Cloud account" else title,
                     description = description,
                     badge = when (title) { "Personal details" -> "person"; "Work schedule & rules" -> "clock"; else -> "card" },
                     tint = tint,
-                    expanded = section == title,
-                    onToggle = { section = if (section == title) "" else title },
-                ) {
+                    expanded = false,
+                    onToggle = { section = title },
+                    opensPage = true,
+                ) {}
+                else Section("") {
                         when (title) {
                             "Personal details" -> ProfileEditor(profile, store, run)
                             "Work schedule & rules" -> {
@@ -242,13 +266,32 @@ fun ProfileScreen(
                                         }
                                     }
                             }
-                            "Device settings" -> {
+                            "Appearance" -> {
+                                listOf("System", "Light", "Dark").forEach { mode ->
+                                    val selected = (settings["appearance"] ?: "System") == mode
+                                    TextButton(onClick = { run("") { store.setting("appearance", mode) } }) {
+                                        Text(if (selected) "$mode · selected" else mode)
+                                    }
+                                }
                                 if (android.os.Build.VERSION.SDK_INT >= 31) {
                                     Toggle("Match wallpaper colors", settings["dynamicColors"] == "true") {
                                         run("") { store.setting("dynamicColors", it.toString()) }
                                     }
                                 }
-                                DeviceSettings()
+                            }
+                            "Biometrics" -> DeviceSettings("biometrics")
+                            "Location" -> DeviceSettings("location")
+                            "Notifications & reminders" -> DeviceSettings("reminders")
+                            "App updates" -> DeviceSettings("updates")
+                            "Help & support" -> TextButton(onClick = {
+                                run("") {
+                                    activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("https://github.com/nandurpm/on-time/issues")))
+                                }
+                            }) { Text("Open GitHub issues") }
+                            "About ON TIME" -> {
+                                Text("ON TIME · ${dev.ontime.BuildConfig.VERSION_NAME}")
+                                Text("Personal attendance and punch tracker", color = Muted)
                             }
                             "Backup & restore" -> BackupControls(store, run)
                             "Cloud account" -> {
@@ -322,6 +365,8 @@ fun ProfileScreen(
                 }
             }
         }
+    }
+    }
     }
     edit?.let { field ->
         var value by remember(field) { mutableStateOf(settings[field.key] ?: field.default) }
@@ -551,7 +596,7 @@ private fun ProfileEditor(profile: Profile, store: Store, run: RunAction) {
 }
 
 @Composable
-private fun BackupControls(store: Store, run: RunAction) {
+internal fun BackupControls(store: Store, run: RunAction) {
     val context = LocalContext.current
     var automatic by remember { mutableStateOf(AutomaticBackup.destination(context) != null) }
     var destinationChoice by remember { mutableStateOf("") }

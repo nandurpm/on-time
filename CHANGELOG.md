@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.1
+
+- Redesigned the dashboard, attendance calendar and entries, analytics, and profile settings.
+- Added light, dark and system appearance settings, separate punch actions, confirmation feedback, and clearer in-progress and missing-punch labels.
+- Added signed-release metadata and a persistent update screen for verified major releases and explicitly required updates.
+- Preserved existing attendance rules, records, corrections, backup and restore, account controls, and Supabase synchronization.
+
+
 ## 3.1.0
 
 - Sync audited removals of mistakenly recorded open punches without deleting newer or unsent punches.

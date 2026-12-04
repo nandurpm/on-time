@@ -6,6 +6,12 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.Dp
+import dev.ontime.data.Profile
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -18,7 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun ProfilePhoto(location: String) {
+fun ProfilePhoto(location: String, size: Dp = 80.dp, fallback: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val bitmap by
         produceState<Bitmap?>(null, location) {
@@ -26,11 +32,12 @@ fun ProfilePhoto(location: String) {
             value =
                 withContext(Dispatchers.IO) { runCatching { thumbnail(context, uri) }.getOrNull() }
         }
-    bitmap?.let {
+    val photo = bitmap
+    if (photo == null) fallback() else {
         Image(
-            it.asImageBitmap(),
+            photo.asImageBitmap(),
             "Profile photograph",
-            Modifier.size(80.dp).clip(CircleShape),
+            Modifier.size(size).clip(CircleShape),
             contentScale = ContentScale.Crop,
         )
     }
@@ -47,4 +54,16 @@ private fun thumbnail(context: Context, uri: Uri): Bitmap? {
     return context.contentResolver.openInputStream(uri)?.use {
         BitmapFactory.decodeStream(it, null, opts)
     }
+}
+
+@Composable
+internal fun ProfileAvatar(profile: Profile, size: Dp) {
+    val initials = profile.name.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+        .take(2).joinToString("") { it.take(1).uppercase() }.ifBlank { "•" }
+    val placeholder: @Composable () -> Unit = {
+        Surface(Modifier.size(size), shape = CircleShape, color = PaleBlue, contentColor = Blue) {
+            Box(contentAlignment = Alignment.Center) { Text(initials) }
+        }
+    }
+    if (profile.photo.isBlank()) placeholder() else ProfilePhoto(profile.photo, size, placeholder)
 }
