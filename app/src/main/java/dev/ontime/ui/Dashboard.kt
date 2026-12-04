@@ -1,6 +1,10 @@
 package dev.ontime.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import dev.ontime.data.*
 import dev.ontime.device.*
+import dev.ontime.domain.AttendancePolicy
 import dev.ontime.domain.PunchShift
 import dev.ontime.domain.isAfterPunchInCutoff
 import dev.ontime.domain.requiresShiftChoice
@@ -117,11 +122,6 @@ fun Dashboard(
     val prefs = DevicePrefs(activity)
     val haptic = LocalHapticFeedback.current
     var accessiblePunch by remember(today) { mutableStateOf<Boolean?>(null) }
-    val lateUsed = monthly.count { it.allowance == 1 || it.allowance == 2 }
-    val lateLimit = (settings["firstLimit"]?.toIntOrNull() ?: 3) + (settings["secondLimit"]?.toIntOrNull() ?: 3)
-    val clUsed = leaves.filter { it.date.startsWith(today.year.toString()) && it.type == "CL" }
-        .sumOf { it.halfDays } / 2.0
-    val cl = (settings["annualCL"]?.toDoubleOrNull() ?: 15.0) - clUsed
     val workMinutes = if (complete) day!!.workedMinutes
         else day?.inAt?.let { ((now.toInstant().toEpochMilli() - it) / 60000).toInt().coerceAtLeast(0) } ?: 0
     val announcement = when {
@@ -325,39 +325,102 @@ fun Dashboard(
             Text(today.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())),
                 style = MaterialTheme.typography.labelLarge, color = Blue)
         }
-        BoxWithConstraints {
-            val columns = when {
-                LocalDensity.current.fontScale >= 1.45f || maxWidth < 295.dp -> 1
-                maxWidth >= 430.dp -> 3
-                else -> 2
-            }
-            val metrics = listOf(
-                Triple("Work hours", duration(monthly.sumOf { it.workedMinutes }), Blue),
-                Triple("Late allowances used", "$lateUsed / $lateLimit", Orange),
-                Triple("Late allowances left", (lateLimit - lateUsed).coerceAtLeast(0).toString(), Orange),
-                Triple("CL balance", cl.toString().removeSuffix(".0"), Green),
-                Triple("OT hours", duration(monthly.sumOf { it.otMinutes }), Blue),
-                Triple("C-OFF", runCatching {
-                    compOffRemaining(today, days, leaves).toString().removeSuffix(".0")
-                }.getOrDefault("Review"), Purple),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                metrics.chunked(columns).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { (title, value, tint) ->
-                            MetricTile(title, value, tint, Modifier.weight(1f))
-                        }
-                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-        }
+        HomeMonthlyCards(today, monthly, days, leaves, settings, clockFormat, recordedIn && !complete)
         announcement?.let { HomeAnnouncementCard(it) }
         HomeQuickActions(
             today = today,
             openHistory = openHistory,
             openProfile = openProfile,
         )
+    }
+}
+
+private val homePolicyDefaults = AttendancePolicy()
+
+@Composable
+private fun HomeMonthlyCards(
+    today: LocalDate,
+    monthly: List<Day>,
+    days: List<Day>,
+    leaves: List<Leave>,
+    settings: Map<String, String>,
+    clockFormat: DateTimeFormatter,
+    inProgress: Boolean,
+) {
+    val firstLimit = settings["firstLimit"]?.toIntOrNull() ?: homePolicyDefaults.firstLimit
+    val secondLimit = settings["secondLimit"]?.toIntOrNull() ?: homePolicyDefaults.secondLimit
+    val totals = remember(today, monthly, firstLimit, secondLimit) {
+        homeAttendanceTotals(monthly.filter { it.date <= today.toString() }, firstLimit, secondLimit)
+    }
+    val cl = remember(today.year, leaves, settings["annualCL"]) {
+        val used = leaves.filter { it.date.startsWith(today.year.toString()) && it.type == "CL" }
+            .sumOf { it.halfDays } / 2.0
+        (settings["annualCL"]?.toDoubleOrNull() ?: 15.0) - used
+    }
+    val coff = remember(today, days, leaves) {
+        runCatching { compOffRemaining(today, days, leaves).toString().removeSuffix(".0") }
+            .getOrNull()
+    }
+    var showAllowances by rememberSaveable { mutableStateOf(false) }
+
+    if (showAllowances) {
+        val weekday = settings["weekdayStart"]?.let(LocalTime::parse) ?: homePolicyDefaults.start
+        val saturday = settings["saturdayStart"]?.let(LocalTime::parse) ?: homePolicyDefaults.start
+        fun deadline(grace: Int): String {
+            val weekdayCutoff = weekday.plusMinutes(grace.toLong()).format(clockFormat)
+            val saturdayCutoff = saturday.plusMinutes(grace.toLong()).format(clockFormat)
+            return if (weekday == saturday) "Through $weekdayCutoff"
+            else "Weekdays through $weekdayCutoff · Saturdays through $saturdayCutoff"
+        }
+
+        AlertDialog(
+            onDismissRequest = { showAllowances = false },
+            title = { Text("Late allowances") },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("First window · ${totals.firstAllowanceLeft} of $firstLimit left")
+                    Text(deadline(settings["firstGraceMinutes"]?.toIntOrNull() ?: homePolicyDefaults.firstGraceMinutes))
+                    Text("Second window · ${totals.secondAllowanceLeft} of $secondLimit left")
+                    Text(deadline(settings["secondGraceMinutes"]?.toIntOrNull() ?: homePolicyDefaults.secondGraceMinutes))
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAllowances = false }) { Text("Done") } },
+        )
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (LocalDensity.current.fontScale >= 1.45f || maxWidth < 295.dp) 1 else 2
+        val cards: List<@Composable (Modifier) -> Unit> = listOf(
+            { modifier ->
+                MetricTile("Days worked", totals.daysWorked.toString().removeSuffix(".0"), Blue, modifier,
+                    detail = "Today in progress".takeIf { inProgress })
+            },
+            { modifier ->
+                MetricTile("Late allowances", "${totals.firstAllowanceLeft + totals.secondAllowanceLeft} left", Orange,
+                    modifier.clip(RoundedCornerShape(16.dp)).clickable(
+                        role = Role.Button,
+                        onClickLabel = "View allowance breakdown",
+                        onClick = { showAllowances = true },
+                    ), detail = "View breakdown")
+            },
+            { modifier ->
+                MetricTile("Leave balances", "CL ${cl.toString().removeSuffix(".0")} days", Green, modifier,
+                    detail = coff?.let { "C-OFF $it days" } ?: "C-OFF: Review")
+            },
+            { modifier ->
+                MetricTile("Overtime", duration(totals.overtimeMinutes), Blue, modifier)
+            },
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            cards.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { card -> card(Modifier.weight(1f).fillMaxHeight().heightIn(min = 108.dp)) }
+                }
+            }
+        }
     }
 }
 

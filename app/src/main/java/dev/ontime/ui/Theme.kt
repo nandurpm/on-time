@@ -288,7 +288,13 @@ internal fun TwoChoices(first: String, second: String, firstSelected: Boolean, c
 }
 
 @Composable
-internal fun MetricTile(label: String, value: String, tint: Color, modifier: Modifier = Modifier) {
+internal fun MetricTile(
+    label: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+) {
     Surface(
         modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, Line),
@@ -297,6 +303,7 @@ internal fun MetricTile(label: String, value: String, tint: Color, modifier: Mod
             Box(Modifier.size(7.dp).background(tint, RoundedCornerShape(50)))
             Text(label, color = Muted, style = MaterialTheme.typography.labelMedium)
             Text(value, style = MaterialTheme.typography.titleMedium, color = Ink, fontWeight = FontWeight.ExtraBold)
+            if (detail != null) Text(detail, color = Muted, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
