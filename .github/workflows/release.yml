@@ -132,6 +132,9 @@ jobs:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          MINIMUM_SUPPORTED_VERSION: ${{ vars.MINIMUM_SUPPORTED_VERSION }}
+          FORCE_UPDATE: ${{ vars.FORCE_UPDATE }}
         run: |
           set -euo pipefail
           for setting in STORE SIGNING_STORE_PASSWORD SIGNING_ALIAS SIGNING_KEY_PASSWORD; do
@@ -152,6 +155,57 @@ jobs:
             echo '::error::Unexpected package or release version in signed APK'; exit 1;
           }
           sha256sum ON-TIME.apk > ON-TIME.apk.sha256
+          min_version="${MINIMUM_SUPPORTED_VERSION:-0.1.0}"
+          if ! [[ "$min_version" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+            echo '::error::Minimum version must use MAJOR.MINOR.PATCH'; exit 1
+          fi
+          min_code=1
+          if [[ -n "$MINIMUM_SUPPORTED_VERSION" ]]; then
+            min_code=$(( 100000 + BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
+          fi
+          (( min_code <= EXPECTED_VERSION_CODE )) || exit 1
+          force="${FORCE_UPDATE:-false}"
+          [[ "$force" == true || "$force" == false ]] || exit 1
+          notes=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f "tag_name=$RELEASE_TAG" -f "target_commitish=$GITHUB_SHA" --jq '.body')
+          printf '%s\n' "$notes" > release-notes.md
+          jq -n --arg version "${RELEASE_TAG#v}" --argjson code "$EXPECTED_VERSION_CODE" \
+            --arg min "$min_version" --argjson minCode "$min_code" --argjson force "$force" \
+            --arg notes "$notes" --arg apk "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/ON-TIME.apk" \
+            --arg sha "$(cut -d' ' -f1 ON-TIME.apk.sha256)" --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{latestVersion:$version, latestVersionCode:$code, minimumSupportedVersion:$min,
+              minimumSupportedVersionCode:$minCode, forceUpdate:$force, releaseNotes:$notes,
+              apkUrl:$apk, sha256:$sha, publishedAt:$publishedAt}' > update.json
+          cat > "$RUNNER_TEMP/SignUpdateMetadata.java" <<'JAVA'
+          import java.io.File;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.security.KeyStore;
+          import java.security.PrivateKey;
+          import java.security.Signature;
+
+          class SignUpdateMetadata {
+              public static void main(String[] args) throws Exception {
+                  var store = KeyStore.getInstance(new File(args[0]), System.getenv("SIGNING_STORE_PASSWORD").toCharArray());
+                  var key = (PrivateKey) store.getKey(System.getenv("SIGNING_ALIAS"),
+                      System.getenv("SIGNING_KEY_PASSWORD").toCharArray());
+                  var signature = Signature.getInstance(switch (key.getAlgorithm()) {
+                      case "RSA" -> "SHA256withRSA";
+                      case "EC" -> "SHA256withECDSA";
+                      default -> throw new IllegalArgumentException("Unsupported production signing key");
+                  });
+                  var metadata = Files.readAllBytes(Path.of("update.json"));
+                  signature.initSign(key);
+                  signature.update(metadata);
+                  var digest = signature.sign();
+                  signature.initVerify(store.getCertificate(System.getenv("SIGNING_ALIAS")));
+                  signature.update(metadata);
+                  if (!signature.verify(digest)) throw new IllegalStateException("Metadata signature did not verify");
+                  Files.write(Path.of("update.json.sig"), digest);
+              }
+          }
+          JAVA
+          java "$RUNNER_TEMP/SignUpdateMetadata.java" "$keystore"
       - name: Verify compatibility with the last published APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -193,34 +247,6 @@ jobs:
               echo '::error::APK version code is not newer than the previous release'; exit 1;
             }
           echo "Previous and new APK signing certificates match. Version code: $old_code → $new_code."
-      - name: Write updater metadata
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MINIMUM_SUPPORTED_VERSION: ${{ vars.MINIMUM_SUPPORTED_VERSION }}
-          FORCE_UPDATE: ${{ vars.FORCE_UPDATE }}
-        run: |
-          set -euo pipefail
-          min_version="${MINIMUM_SUPPORTED_VERSION:-0.1.0}"
-          if ! [[ "$min_version" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
-            echo '::error::Minimum version must use MAJOR.MINOR.PATCH'; exit 1
-          fi
-          min_code=1
-          if [[ -n "$MINIMUM_SUPPORTED_VERSION" ]]; then
-            min_code=$(( 100000 + BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
-          fi
-          (( min_code <= EXPECTED_VERSION_CODE )) || exit 1
-          force="${FORCE_UPDATE:-false}"
-          [[ "$force" == true || "$force" == false ]] || exit 1
-          notes=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f "tag_name=$RELEASE_TAG" -f "target_commitish=$GITHUB_SHA" --jq '.body')
-          printf '%s\n' "$notes" > release-notes.md
-          jq -n --arg version "${RELEASE_TAG#v}" --argjson code "$EXPECTED_VERSION_CODE" \
-            --arg min "$min_version" --argjson minCode "$min_code" --argjson force "$force" \
-            --arg notes "$notes" --arg apk "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/ON-TIME.apk" \
-            --arg sha "$(cut -d' ' -f1 ON-TIME.apk.sha256)" --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            '{latestVersion:$version, latestVersionCode:$code, minimumSupportedVersion:$min,
-              minimumSupportedVersionCode:$minCode, forceUpdate:$force, releaseNotes:$notes,
-              apkUrl:$apk, sha256:$sha, publishedAt:$publishedAt}' > update.json
       - name: Keep signed candidate as workflow artifact
         if: github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -230,6 +256,7 @@ jobs:
             ON-TIME.apk
             ON-TIME.apk.sha256
             update.json
+            update.json.sig
           if-no-files-found: error
       - name: Publish signed APK and checksum
         if: github.event_name == 'push' || inputs.publish
@@ -260,4 +287,4 @@ jobs:
               exit 1
             fi
           fi
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ON-TIME.apk ON-TIME.apk.sha256 update.json --verify-tag --notes-file release-notes.md
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ON-TIME.apk ON-TIME.apk.sha256 update.json update.json.sig --verify-tag --notes-file release-notes.md

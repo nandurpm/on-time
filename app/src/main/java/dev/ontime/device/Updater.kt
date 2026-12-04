@@ -18,6 +18,8 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.cert.CertificateFactory
 import kotlin.coroutines.coroutineContext
 
 internal data class Release(
@@ -119,8 +121,12 @@ internal object Updater {
             }
             var release = Release(tag, json.optString("body"), asset(apkName), apkName,
                 asset(checksumName), names.getValue(apkName).getLong("size"))
+            require(release.bytes > 0) { "Release APK is empty" }
             if ("update.json" in names) {
-                val metadata = JSONObject(read(asset("update.json")) { it.bufferedReader().readText() })
+                val payload = read(asset("update.json")) { boundedBytes(it, 128 * 1024) }
+                val signature = read(asset("update.json.sig")) { boundedBytes(it, 8192) }
+                require(verifyPolicySignature(context, payload, signature)) { "Update metadata signature is invalid" }
+                val metadata = JSONObject(payload.toString(Charsets.UTF_8))
                 require(metadata.getString("latestVersion") == tag.removePrefix("v") &&
                     metadata.getString("apkUrl") == release.apk &&
                     metadata.getString("publishedAt") <= json.getString("published_at")) {
@@ -204,6 +210,41 @@ internal object Updater {
                 }
             }
         }
+
+    private fun boundedBytes(input: InputStream, limit: Int): ByteArray {
+        val bytes = ByteArray(limit + 1)
+        var length = 0
+        while (length <= limit) {
+            val count = input.read(bytes, length, bytes.size - length)
+            if (count < 0) return bytes.copyOf(length)
+            length += count
+        }
+        error("Release metadata is too large")
+    }
+
+    private fun verifyPolicySignature(context: Context, payload: ByteArray, signature: ByteArray): Boolean =
+        signingCertificates(context).any { certificate ->
+            val key = CertificateFactory.getInstance("X.509")
+                .generateCertificate(certificate.toByteArray().inputStream()).publicKey
+            val algorithm = when (key.algorithm) {
+                "RSA" -> "SHA256withRSA"
+                "EC" -> "SHA256withECDSA"
+                else -> return@any false
+            }
+            Signature.getInstance(algorithm).run {
+                initVerify(key)
+                update(payload)
+                verify(signature)
+            }
+        }
+
+    @Suppress("DEPRECATION")
+    private fun signingCertificates(context: Context): List<android.content.pm.Signature> {
+        val modern = Build.VERSION.SDK_INT >= 28
+        val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val installed = context.packageManager.getPackageInfo(context.packageName, flags)
+        return (if (modern) installed.signingInfo?.apkContentsSigners else installed.signatures).orEmpty().toList()
+    }
 
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
