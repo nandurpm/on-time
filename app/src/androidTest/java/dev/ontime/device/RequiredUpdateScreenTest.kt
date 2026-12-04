@@ -31,7 +31,9 @@ class RequiredUpdateScreenTest {
             cache("v1.0.0", 1)
             assertNull(Updater.required(context))
             // Reflect a policy already verified by the updater, without querying a production feed.
-            cache("v5.0.0", 5100000)
+            // v5.0.0 is the installed build in the v5 release workflow; verify
+            // that the persistent gate remains enforced for the next major.
+            cache("v6.0.0", 6100000)
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 assertGate()
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
