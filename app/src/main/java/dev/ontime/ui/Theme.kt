@@ -157,7 +157,17 @@ fun OnTimeTheme(dynamicColors: Boolean = false, appearance: String? = null, cont
         line = active.outlineVariant,
     )
     CompositionLocalProvider(LocalOnTimePalette provides activePalette) {
-        MaterialTheme(colorScheme = active, content = content)
+        MaterialTheme(
+            colorScheme = active,
+            shapes = Shapes(
+                extraSmall = RoundedCornerShape(8.dp),
+                small = RoundedCornerShape(12.dp),
+                medium = RoundedCornerShape(16.dp),
+                large = RoundedCornerShape(20.dp),
+                extraLarge = RoundedCornerShape(24.dp),
+            ),
+            content = content,
+        )
     }
 }
 

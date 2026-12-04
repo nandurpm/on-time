@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0
+
+- Added a one-time first-launch welcome introduction using the supplied 4:5 ON TIME branding asset, with an accessible native Get started action outside the image.
+- Preserved the existing Material 3 theme, local-first attendance rules, swipe punching, offline outbox, synchronization, backups and signed update verification while aligning local build defaults with v5.0.0.
+- Added the pre-implementation theme/UI audit at `docs/theme-ui-audit-v5.md`.
+- Production signing, device upgrade verification and publication remain CI/release-environment checks and are not claimed by a local source build.
+
 ## 4.0.1
 
 - Redesigned the dashboard, attendance calendar and entries, analytics, and profile settings.

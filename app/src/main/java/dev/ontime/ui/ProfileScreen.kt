@@ -76,7 +76,7 @@ fun ProfileScreen(
         "Account" to listOf("Personal details", "Cloud account"),
         "Attendance configuration" to listOf("Work schedule & rules", "Work calendar"),
         "App preferences" to listOf("Biometrics", "Location", "Notifications & reminders", "Appearance", "Backup & restore", "App updates"),
-        "Support" to listOf("Help & support", "About ON TIME"),
+        "Support" to listOf("Help & support", "Welcome information", "About ON TIME"),
     )
     androidx.activity.compose.BackHandler(isCurrent && section.isNotEmpty()) { section = "" }
     val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -133,6 +133,7 @@ fun ProfileScreen(
                     "Appearance" -> "Light, dark or system theme"
                     "App updates" -> "Check for signed updates"
                     "Help & support" -> "Open the project issue tracker"
+                    "Welcome information" -> "Review the ON TIME introduction"
                     "About ON TIME" -> "Installed version and project information"
                     "Cloud account" -> if (Cloud.email(activity) == null) "Create an account or sign in" else cloudState
                     else -> "Export or restore attendance data"
@@ -294,6 +295,7 @@ fun ProfileScreen(
                                         android.net.Uri.parse("https://github.com/nandurpm/on-time/issues")))
                                 }
                             }) { Text("Open GitHub issues") }
+                            "Welcome information" -> WelcomeScreen(onContinue = { section = "" })
                             "About ON TIME" -> {
                                 Text("ON TIME · ${dev.ontime.BuildConfig.VERSION_NAME}")
                                 Text("Personal attendance and punch tracker", color = Muted)

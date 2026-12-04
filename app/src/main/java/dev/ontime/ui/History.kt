@@ -14,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -206,13 +208,12 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 BrandHeader()
-                ScreenHeading("Attendance", if (entryDetails) "Entry details" else "Calendar and punch records")
+                ScreenHeading("Attendance", if (entryDetails) "Entry details" else "Track your working days")
                 val monthRows = dates.mapNotNull { byDate[it.toString()] }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StatusPill("${monthRows.count { it.status == "FULL_DAY" }} present", Green)
-                    StatusPill("${monthRows.count { it.late }} late", Orange)
-                    StatusPill("${monthRows.count { it.status == "HALF_DAY" }} half-day", Orange)
-                    StatusPill("${dates.count { it.toString() in leaveMap }} leave", Blue)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricTile("Present", monthRows.count { it.status == "FULL_DAY" }.toString(), Green, Modifier.weight(1f))
+                    MetricTile("Late", monthRows.count { it.late }.toString(), Orange, Modifier.weight(1f))
+                    MetricTile("Leave", dates.count { it.toString() in leaveMap }.toString(), Blue, Modifier.weight(1f))
                 }
                 if (entryDetails) TextButton(onClick = { entryDetails = false }) { Text("Back to entries") }
                 else {
@@ -458,24 +459,39 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StatusPill(date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)), Blue)
-                        StatusPill(label(date), tint(date) ?: Blue)
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(color = PaleBlue, shape = RoundedCornerShape(14.dp), modifier = Modifier.width(64.dp)) {
+                        Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(date.dayOfMonth.toString().padStart(2, '0'), style = MaterialTheme.typography.titleLarge,
+                                color = Ink, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                            Text(date.format(DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)).uppercase(),
+                                style = MaterialTheme.typography.labelSmall, color = Muted)
+                        }
                     }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            StatusPill(label(date), tint(date) ?: Blue)
+                            val record = byDate[date.toString()]
+                            Text(
+                                when {
+                                    record?.outAt != null -> duration(record.workedMinutes)
+                                    record?.inAt != null -> "In progress"
+                                    else -> "Scheduled"
+                                }, color = Muted, style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     val record = byDate[date.toString()]
                     if (record?.inAt != null) {
                         val savedZone = ZoneId.of(record.zone)
-                        Detail("In ${displayTime(record.inAt, savedZone)}  ·  Out ${displayTime(record.outAt, savedZone)}",
-                            when {
-                                record.outAt != null -> duration(record.workedMinutes)
-                                date == today -> "In progress"
-                                else -> "Incomplete"
-                            })
+                        Text("In ${displayTime(record.inAt, savedZone)}  ·  Out ${displayTime(record.outAt, savedZone)}",
+                            color = Ink, style = MaterialTheme.typography.bodyMedium)
                         if (record.late) Text("Late arrival", color = Orange, style = MaterialTheme.typography.bodySmall)
                         if (corrections.any { it.date == record.date }) Text("Corrected", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
+                    }
+                    Icon(Icons.Outlined.ChevronRight, contentDescription = "Open attendance details", tint = Muted)
                 }
             }
         }

@@ -65,7 +65,7 @@ fun ReportsScreen(store: Store) {
     val chartLine = Line
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         BrandHeader()
-        ScreenHeading("Analytics", "Attendance, working hours and leave")
+        ScreenHeading("Analytics", "Your attendance performance")
         TwoChoices("Monthly", "Yearly", !yearView) { yearView = !it }
         PeriodControl(report.label,
             previous = { monthKey = (if (yearView) month.minusYears(1) else month.minusMonths(1)).toString() },
@@ -113,11 +113,19 @@ fun ReportsScreen(store: Store) {
             }
             if (report.includesUnfinishedToday) StatusPill("Provisional · Today is unfinished", Orange)
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile("Late days", report.late.toString(), Orange)
-            MetricTile("Working hours", duration(report.worked), Blue)
-            MetricTile("Overtime", duration(report.overtime), Blue)
-            MetricTile("CL remaining", report.clRemaining.toString().removeSuffix(".0"), Green)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val metrics = listOf(
+                Triple("Late days", report.late.toString(), Orange),
+                Triple("Half days", report.half.toString(), Purple),
+                Triple("Working hours", duration(report.worked), Blue),
+                Triple("Overtime", duration(report.overtime), Blue),
+                Triple("CL remaining", report.clRemaining.toString().removeSuffix(".0"), Green),
+                Triple("C-OFF remaining", report.coffRemaining?.toString()?.removeSuffix(".0") ?: "Review", Purple),
+            )
+            metrics.forEach { (label, value, tint) ->
+                MetricTile(label, value, tint, Modifier.fillMaxWidth(0.48f))
+            }
         }
         val worked = remember(report) { report.elapsed.filter { it.day?.inAt != null } }
         if (yearView) {

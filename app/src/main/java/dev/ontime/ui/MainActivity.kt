@@ -114,6 +114,9 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun App(activity: FragmentActivity, store: Store, settings: Map<String, String>, updateRequest: Int, punchRequest: Int, noticeForeground: Boolean, noticeOpen: Int) {
     val onboarding = remember { activity.getSharedPreferences("welcome", 0) }
+    var welcomeAcknowledged by remember {
+        mutableStateOf(onboarding.getBoolean("intro_acknowledged", onboarding.getBoolean("done", false)))
+    }
     var welcomed by remember { mutableStateOf(onboarding.getBoolean("done", false)) }
     var page by rememberSaveable { mutableStateOf("Home") }
     var historyDate by rememberSaveable { mutableStateOf<String?>(null) }
@@ -162,7 +165,7 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
         return
     }
     DailyNotice(activity, noticeForeground, noticeOpen, welcomed && page == "Home" && !active)
-    BackHandler(enabled = welcomed && page != "Home") { page = "Home" }
+    BackHandler(enabled = welcomeAcknowledged && welcomed && page != "Home") { page = "Home" }
     val tabState = rememberSaveableStateHolder()
     val pages = listOf("Home", "History", "Reports", "Profile")
     Scaffold(
@@ -208,7 +211,12 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            if (!welcomed) {
+            if (!welcomeAcknowledged) {
+                WelcomeScreen {
+                    onboarding.edit().putBoolean("intro_acknowledged", true).apply()
+                    welcomeAcknowledged = true
+                }
+            } else if (!welcomed) {
                 Column(
                     Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
