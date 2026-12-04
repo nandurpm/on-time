@@ -343,27 +343,46 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                 var cursor = prefs(c).getLong("cursor",0)
                 val previousCursor = cursor
                 var conflict = false
+                suspend fun applyChange(change: JSONObject): Long {
+                    val revision = change.getLong("revision")
+                    val kind = change.getString("kind")
+                    val key = change.getString("record_key")
+                    val payload = change.get("body").toString()
+                    try {
+                        if (!store.applyRemote(kind, key, payload, revision)) conflict = true
+                    } catch (e: RuntimeException) {
+                        if (e is CancellationException || (e !is IllegalArgumentException &&
+                            e !is IllegalStateException && e !is java.time.DateTimeException &&
+                            e !is com.google.gson.JsonParseException && e !is NullPointerException)) throw e
+                        store.quarantineRemote(kind, key, payload, revision)
+                    }
+                    return revision
+                }
                 do {
                     val page = JSONArray(request("/rest/v1/attendance_changes?select=revision,kind,record_key,body&issue=is.null&revision=gt.$cursor&order=revision.asc&limit=100",Cloud.access(c)))
                     for (i in 0 until page.length()) {
-                        val change = page.getJSONObject(i)
-                        val revision = change.getLong("revision")
-                        val kind = change.getString("kind")
-                        val key = change.getString("record_key")
-                        val payload = change.get("body").toString()
-                        try {
-                            if (!store.applyRemote(kind, key, payload, revision)) conflict = true
-                        } catch (e: RuntimeException) {
-                            if (e is CancellationException || (e !is IllegalArgumentException &&
-                                e !is IllegalStateException && e !is java.time.DateTimeException &&
-                                e !is com.google.gson.JsonParseException && e !is NullPointerException)) throw e
-                            store.quarantineRemote(kind, key, payload, revision)
-                        }
-                        cursor = revision
+                        cursor = applyChange(page.getJSONObject(i))
                         prefs(c).edit().putLong("cursor",cursor).commit()
                     }
                 } while (page.length()==100)
-                if (cursor != previousCursor) dev.ontime.device.Reminders.schedule(c)
+
+                // Older clients advanced their normal cursor past unsupported admin voids.
+                // Catch up those events once, after applying newer regular records.
+                val caughtUpBefore = prefs(c).getBoolean("day_void_history_checked", false)
+                if (!caughtUpBefore) {
+                    var voidCursor = 0L
+                    if (previousCursor > 0) {
+                        do {
+                            val page = JSONArray(request(
+                                "/rest/v1/attendance_changes?select=revision,kind,record_key,body&issue=is.null&kind=eq.day_void&and=(revision.gt.$voidCursor,revision.lte.$previousCursor)&order=revision.asc&limit=100",
+                                Cloud.access(c),
+                            ))
+                            for (i in 0 until page.length()) voidCursor = applyChange(page.getJSONObject(i))
+                        } while (page.length() == 100)
+                    }
+                    prefs(c).edit().putBoolean("day_void_history_checked", true).commit()
+                }
+                if (cursor != previousCursor || !caughtUpBefore) dev.ontime.device.Reminders.schedule(c)
                 prefs(c).edit().putLong("last_synced",System.currentTimeMillis()).apply()
                 if (conflict || store.conflicts.first().isNotEmpty() || store.blockedCount.first() > 0) Cloud.describe(c,"Sync completed · edits need attention")
                 else {

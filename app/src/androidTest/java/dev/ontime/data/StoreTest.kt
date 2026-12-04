@@ -48,6 +48,47 @@ class StoreTest {
         Assert.assertTrue(store.pending().isEmpty())
         Assert.assertEquals(1,store.blockedCount.first())
     }
+    private fun dayVoidBody(date: String, inAt: Long, voided: Long) =
+        """{"date":"$date","inAt":$inAt,"voidedRevision":$voided}"""
+
+    @Test fun adminVoidRemovesOnlyExactSyncedOpenPunchAndAllowsReplacement() = runBlocking {
+        store.punchIn()
+        val old = store.days.first().single()
+        val sent = store.pending().single()
+        store.ack(sent.id, 47)
+        val body = dayVoidBody(old.date, requireNotNull(old.inAt), 47)
+        Assert.assertTrue(store.applyRemote("day_void", old.date, body, 49))
+        Assert.assertNull(db.records().day(old.date))
+        Assert.assertTrue(store.applyRemote("day", old.date, sent.payload, 47))
+        Assert.assertNull(db.records().day(old.date))
+
+        current = current.plusMinutes(1)
+        store.punchIn()
+        val replacement = store.pending().single()
+        Assert.assertEquals(0L, replacement.baseRevision)
+        store.ack(replacement.id, 55)
+        Assert.assertTrue(store.applyRemote("day_void", old.date, body, 49))
+        Assert.assertEquals(epoch(current), db.records().day(old.date)?.inAt)
+    }
+
+    @Test fun adminVoidDoesNotEraseAnUnsyncedPunchOutOrACompletedDay() = runBlocking {
+        store.punchIn()
+        val old = store.days.first().single()
+        store.ack(store.pending().single().id, 47)
+        current = current.withHour(17)
+        store.punchOut()
+        val completed = store.days.first().single()
+        val pendingOut = store.pending().single()
+        val body = dayVoidBody(old.date, requireNotNull(old.inAt), 47)
+        Assert.assertFalse(store.applyRemote("day_void", old.date, body, 49))
+        Assert.assertEquals(pendingOut, store.pending().single())
+        Assert.assertEquals(completed, db.records().day(old.date))
+
+        store.ack(pendingOut.id, 50)
+        Assert.assertTrue(store.applyRemote("day_void", old.date, body, 49))
+        Assert.assertEquals(completed, db.records().day(old.date))
+    }
+
     @Test fun monthReplayKeepsClosedLegacyDayButUpgradesOpenDayOnPunchOut() = runBlocking {
         val dao = db.records()
         val legacyClosed = Day(date = "2026-12-02", inAt = epoch(LocalDateTime.parse("2026-12-02T08:02")),

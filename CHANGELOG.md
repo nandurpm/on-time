@@ -2,6 +2,7 @@
 
 ## 3.1.0
 
+- Sync audited removals of mistakenly recorded open punches without deleting newer or unsent punches.
 - Use green for Punch In and red for Punch Out in both themes. Labels and accessible confirmation remain available.
 - Build and test the unsigned APK on a separate runner before handing it to the signing job.
 

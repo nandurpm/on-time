@@ -23,3 +23,18 @@ On two clean installs, sign in with the same disposable account. Record and sync
 With another disposable GitHub account, confirm that the first account's punches never appear. Test cloud deletion on a disposable account only. Cloud deletion removes the remote account and its records. The app retains local records on the device.
 
 The Saturday OT default is provisional. C-OFF conversion needs a configured minutes-per-day value. Reports use actual local records. The default attendance percentage is (full-day equivalents + half-day equivalents) divided by scheduled working days, multiplied by 100. Paid leave inclusion is configurable.
+
+## Sync history retention
+
+Keep attendance changes for the lifetime of the account. The append-only stream
+is the replay source for offline devices and the server's idempotency record for
+retries. Do not add a time-based DELETE job against it: a device could miss a
+correction or deletion, and a retried mutation could be applied twice. Account
+deletion still removes that account's data.
+
+Before adopting a time limit, add an owner-scoped full snapshot and a
+minimum-valid cursor. A device behind that cursor must rebuild the synced view
+without dropping unsent edits. Keep deletion markers and mutation receipts long
+enough for supported offline clients, and test an offline edit, a replayed
+mutation and a deletion across the compaction boundary before enabling pruning.
+The write-rate budget is separate from this retention policy.

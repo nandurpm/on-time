@@ -394,9 +394,45 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             dao.update(next.copy(baseRevision=revision,payload=payload))
         }
     }
+    // The server keeps the old event for audit but removes its canonical day. Keep a local
+    // replay floor separate from the write base, which must return to zero for a replacement punch.
+    private suspend fun applyRemoteDayVoid(date: String, body: JsonObject, revision: Long): Boolean {
+        val key = LocalDate.parse(date)
+        require(body.get("date").asString == date)
+        val voidedRevision = body.get("voidedRevision").asLong
+        val voidedInAt = body.get("inAt").asLong
+        require(voidedRevision in 1L until revision && voidedInAt > 0)
+        val stream = "day/$date"
+        val voidStream = "day_void/$date"
+        if ((dao.revision(voidStream) ?: 0L) >= revision) return true
+        val known = dao.revision(stream) ?: 0L
+        if (known > voidedRevision) return true // A later replacement or correction already won.
+        if (dao.head(stream) != null) return false // Existing outbox/conflict handling preserves unsynced edits.
+        val row = dao.day(date)
+        if (row != null && (known != voidedRevision || row.inAt != voidedInAt || row.outAt != null)) return true
+        if (row != null) {
+            dao.deleteDay(date)
+            recalculate(key)
+        }
+        dao.put(Revision(stream, 0))
+        dao.put(Revision(voidStream, revision))
+        return true
+    }
+
     suspend fun applyRemote(kind:String,key:String,payload:String,revision:Long):Boolean = db.withTransaction {
         val body=JsonParser.parseString(payload).asJsonObject
-        val stream=if(kind=="correction") "day/${body.get("date").asString}" else "$kind/$key"
+        if (kind == "day_void") return@withTransaction applyRemoteDayVoid(key, body, revision)
+        val dateKey = if (kind == "correction") body.get("date").asString else key
+        val stream=if(kind=="correction") "day/$dateKey" else "$kind/$key"
+        if ((kind == "day" || kind == "correction") &&
+            revision <= (dao.revision("day_void/$dateKey") ?: 0L)) {
+            if (kind == "correction") {
+                val audit = json.fromJson(body, Correction::class.java)
+                require(audit.id == key)
+                dao.put(audit)
+            }
+            return@withTransaction true
+        }
         if(kind=="day" && body.has("punchEvent")) dao.insertEvent(json.fromJson(body.get("punchEvent"),PunchEvent::class.java))
         val known=dao.revision(stream) ?: 0L
         // Correction audits are immutable and may arrive after a more recent day snapshot.
