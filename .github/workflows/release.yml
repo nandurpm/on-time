@@ -190,11 +190,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
             if existing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha 2>"$RUNNER_TEMP/ontime-tag-error"); then
-              [[ "$existing" == "$GITHUB_SHA" ]] || {
-                echo '::error::Requested tag already references a different commit'; exit 1;
-              }
+              if [[ "$existing" != "$GITHUB_SHA" ]]; then
+                # Recover a tag created before an earlier publish step failed. The new
+                # commit must change only release orchestration, not the tagged APK source.
+                recovery=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA")
+                old_marker=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+                  "repos/$GITHUB_REPOSITORY/contents/.github/release-version?ref=$existing")
+                if [[ "$old_marker" != "$RELEASE_TAG" ]] || ! jq -e --arg parent "$existing" '
+                  (.parents | map(.sha)) == [$parent] and
+                  ([.files[].filename] | sort) == [".github/release-version", ".github/workflows/release.yml"] and
+                  all(.files[]; .status == "modified")
+                ' <<< "$recovery" >/dev/null; then
+                  echo '::error::Requested tag references different APK source'; exit 1
+                fi
+              fi
             elif grep -q 'HTTP 404\|HTTP 422' "$RUNNER_TEMP/ontime-tag-error"; then
               gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$GITHUB_SHA" >/dev/null
             else
@@ -202,4 +214,4 @@ jobs:
               exit 1
             fi
           fi
-          gh release create "$RELEASE_TAG" ON-TIME.apk ON-TIME.apk.sha256 --verify-tag --generate-notes
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ON-TIME.apk ON-TIME.apk.sha256 --verify-tag --generate-notes
