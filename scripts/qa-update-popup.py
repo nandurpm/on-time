@@ -82,9 +82,14 @@ def check_release():
     if not node('Version 4.0.1 is ready to download.', attempts=3):
         raise RuntimeError('Update popup showed an unexpected version')
     screenshot('ON-TIME-v4.0.1-Update-Popup')
+    print('The v3.1.0 popup advertised v4.0.1.', flush=True)
     click('Download update')
-    if not node('Install update', attempts=24):
-        raise RuntimeError('v3.1.0 did not accept the downloaded signed APK')
+    if not node('Install update', attempts=12):
+        screenshot('ON-TIME-v4.0.1-Download-Diagnostics')
+        dump = root / 'layout.xml'
+        if dump.exists():
+            print('Visible UI after download:', [x.get('text') for x in ET.parse(dump).iter('node') if x.get('text')], flush=True)
+        raise RuntimeError('v3.1.0 did not offer the Install update action after the tap')
     print('v3.1.0 detected v4.0.1, showed the popup, downloaded the release and offered installation.')
     screenshot('ON-TIME-v4.0.1-Verified-Update')
 
