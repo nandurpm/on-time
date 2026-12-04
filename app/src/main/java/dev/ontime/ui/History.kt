@@ -294,15 +294,16 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             Section(chosen.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))) {
                 StatusPill(label(chosen), tint(chosen) ?: Blue)
                 Detail("Punch In", displayTime(rec?.inAt, recordedZone))
-                Detail("Punch Out", displayTime(rec?.outAt, recordedZone))
+                val departureDate = rec?.outAt?.let { Instant.ofEpochMilli(it).atZone(recordedZone).toLocalDate() }
+                Detail(if (departureDate != null && departureDate > chosen) "Punch Out · next day" else "Punch Out",
+                    displayTime(rec?.outAt, recordedZone))
                 rec?.let {
                     val punchShift = JSONObject(it.rules).optString("punchShift")
                     if (punchShift == "SECOND_SHIFT") Detail("Shift", "Second Shift")
                     else if (punchShift == "HALF_DAY") Detail("Shift", "Half Day selected")
                     Detail("Working duration", duration(it.workedMinutes))
-                    val actualOut = it.outAt?.let { stamp ->
-                        runCatching { Instant.ofEpochMilli(stamp).atZone(ZoneId.of(it.zone)).toLocalTime() }
-                            .getOrNull()
+                    val actualOut = it.outAt?.takeIf { departureDate == chosen }?.let { stamp ->
+                        Instant.ofEpochMilli(stamp).atZone(recordedZone).toLocalTime()
                     }
                     if (actualOut != null && it.secondShift && shiftEnd != null) {
                         Detail("Full-day target", shiftEnd.format(clockFormat))
