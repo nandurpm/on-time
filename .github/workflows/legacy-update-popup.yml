@@ -1,0 +1,43 @@
+name: Verify published ON TIME update popup
+on:
+  push:
+    branches: [qa/v4.0.1-screenshots]
+    paths: ['.github/workflows/legacy-update-popup.yml', 'scripts/qa-update-popup.py']
+permissions:
+  contents: read
+jobs:
+  popup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 19
+    steps:
+      - name: Select Git object format
+        run: |
+          if [[ ${#GITHUB_SHA} -eq 64 ]]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Fetch the v3.1.0 production build
+        run: |
+          curl -fsSL --max-time 60 https://github.com/nandurpm/on-time/releases/download/v3.1.0/ON-TIME.apk -o previous.apk
+          echo '1cdfcc7f2a96a8b19ebb54ff7e53cccac63328dc99e6163197f72f32340d89cd  previous.apk' | sha256sum --check
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 29
+          arch: x86_64
+          script: |
+            adb install previous.apk
+            python3 scripts/qa-update-popup.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ON-TIME-Update-Popup
+          path: ontime-screenshots/ON-TIME-*.png
+          if-no-files-found: warn
