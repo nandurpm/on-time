@@ -101,10 +101,14 @@ object Updater {
             }
             require(expected.equals(digest.digest().joinToString("") { "%02x".format(it) }, true)) { "APK checksum mismatch" }
             val pm = context.packageManager
-            val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
-            val archive = requireNotNull(pm.getPackageArchiveInfo(temp.path, PackageManager.GET_SIGNATURES)) { "Invalid APK" }
+            val modern = Build.VERSION.SDK_INT >= 28
+            val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+            val installed = pm.getPackageInfo(context.packageName, flags)
+            val archive = requireNotNull(pm.getPackageArchiveInfo(temp.path, flags)) { "Invalid APK" }
+            val currentSigners = if (modern) installed.signingInfo?.apkContentsSigners else installed.signatures
+            val incomingSigners = if (modern) archive.signingInfo?.apkContentsSigners else archive.signatures
             require(archive.packageName == context.packageName &&
-                archive.signatures?.toSet() == installed.signatures?.toSet() && !archive.signatures.isNullOrEmpty()) {
+                !incomingSigners.isNullOrEmpty() && incomingSigners.toSet() == currentSigners?.toSet()) {
                 "APK signing identity does not match this installation"
             }
             require(version(archive.versionName.orEmpty()) == version(release.tag)) { "APK version does not match release" }
@@ -113,6 +117,8 @@ object Updater {
             }
             val target = File(dir, "$expected.apk")
             if (!temp.renameTo(target)) error("Could not save verified APK")
+            dir.listFiles()?.filter { it != target && it.name.matches(Regex("[a-fA-F0-9]{64}\\.apk")) }
+                ?.forEach { it.delete() }
             target
         } finally { temp.delete() }
     }

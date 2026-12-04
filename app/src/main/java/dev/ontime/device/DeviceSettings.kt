@@ -70,6 +70,8 @@ fun DeviceSettings() {
                 prefs.prefs.edit().putBoolean("gps", false).apply()
             }
         }
+        Text("Captured coordinates are included in backups and synced to your cloud account when connected.",
+            style = MaterialTheme.typography.bodySmall, color = Muted)
         HorizontalDivider()
         DeviceSettingHeading("Offline reminders", "Set the alerts you want, even without a connection.")
         ReminderHealthNotice(showHealthy = true)

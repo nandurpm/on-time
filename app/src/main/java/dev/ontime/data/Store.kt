@@ -28,6 +28,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     val corrections = dao.corrections()
     val pendingCount = dao.count()
     val blockedCount = dao.blockedCount()
+    val blockedEdits = dao.blocked()
     val conflicts=dao.conflicts()
     val archived=dao.archive()
 
@@ -105,6 +106,15 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         rows.forEach { setHoliday(it.date,it.name,it.greeting,it.enabled) }
     }
 
+    suspend fun importHolidayPack(year: Int) = db.withTransaction {
+        val holidays = requireNotNull(bundledHolidayPacks[year]) { "No bundled holiday pack for this year." }
+        for (holiday in holidays) {
+            if (dao.holiday(holiday.date) == null) {
+                setHoliday(holiday.date, holiday.name, holiday.greeting, holiday.enabled)
+            }
+        }
+    }
+
     private suspend fun newDay(date:LocalDate,stamp:Long,v:Map<String,String>):Day {
         // Snapshot the policy that applies to this work date, including the timezone.
         return Day(date=date.toString(),inAt=stamp,zone=zone(v).id,
@@ -145,9 +155,9 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         recalculate(date)
         enqueuePunch(requireNotNull(dao.day(row.date)))
     }
-    suspend fun punchOut(permissionMinutes:Int=0,extraWork:String="",location:Fix?=null,eventAt:Long?=null) = db.withTransaction {
+    suspend fun punchOut(permissionMinutes:Int=0,extraWork:String="",location:Fix?=null,eventAt:Long?=null, workDate:String?=null) = db.withTransaction {
         val now=eventTime(eventAt)
-        val date=at(now,zone(config())).toLocalDate()
+        val date=workDate?.let(LocalDate::parse) ?: at(now,zone(config())).toLocalDate()
         val row=requireNotNull(dao.day(date.toString())) { "Record Punch In first." }
         require(row.outAt==null) { "Punch Out already recorded." }
         require(permissionMinutes in setOf(0,60,120))
@@ -162,7 +172,8 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(!special || permissionMinutes==0)
         // Verification can finish after the shift ends. No permission is needed then.
         val chosenWindowShift = rules["punchShift"] in setOf(PunchShift.HALF_DAY.name,PunchShift.SECOND_SHIFT.name)
-        val appliedMinutes=if (chosenWindowShift || at(now, ZoneId.of(row.zone)).toLocalTime() >= p.end(date)) 0 else permissionMinutes
+        val departure = at(now, ZoneId.of(row.zone))
+        val appliedMinutes=if (chosenWindowShift || departure.toLocalDate() != date || departure.toLocalTime() >= p.end(date)) 0 else permissionMinutes
         dao.put(row.copy(outAt=now,outLocation=encode(location),permissionMinutes=appliedMinutes,
             extraWork=classification,rules=if(rules===previousRules) row.rules else json.toJson(rules)))
         recalculate(date)
@@ -188,18 +199,23 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             val zone=ZoneId.of(row.zone)
             val start=at(requireNotNull(row.inAt),zone)
             val end=row.outAt?.let { at(it,zone) }
-            require(start.toLocalDate()==day && (end==null || end.toLocalDate()==day && end.toInstant()>=start.toInstant())) { "Both punches must be on the work date and in order." }
+            val overnight = end?.toLocalDate() == day.plusDays(1)
+            val elapsed = end?.let { Duration.between(start.toInstant(), it.toInstant()) }
+            require(start.toLocalDate() == day && (end == null ||
+                (end.toLocalDate() == day || overnight) && elapsed != null &&
+                !elapsed.isNegative && elapsed <= Duration.ofHours(24))) {
+                "Punch Out must be within 24 hours of Punch In."
+            }
             val p=policy(v,day)
             // Replay requests by work date so independent offline claims converge.
             val requestedMinutes = v["unappliedPermissionMinutes"]?.toIntOrNull() ?: row.permissionMinutes
             val requested = Permission.values().firstOrNull { it.minutes == requestedMinutes }
             val permission = requested?.takeIf {
-                end != null && it in AttendanceEngine.eligiblePermissions(day, end.toLocalTime(), used, p)
+                end != null && !overnight && it in AttendanceEngine.eligiblePermissions(day, end.toLocalTime(), used, p)
             }
             val extra=when(row.extraWork) { "OT" -> ExtraWork.OT; "C-OFF" -> ExtraWork.C_OFF; else -> null }
             val shift = v["punchShift"]?.let { PunchShift.valueOf(it) }
-            val elapsed = end?.let { Duration.between(start.toInstant(),it.toInstant()) }
-            val result=AttendanceEngine.evaluate(day,start.toLocalTime(),end?.toLocalTime(),used,p,row.isHoliday,permission,extra,shift,elapsed.takeIf { shift != null })
+            val result=AttendanceEngine.evaluate(day,start.toLocalTime(),end?.toLocalTime(),used,p,row.isHoliday,permission,extra,shift,elapsed.takeIf { shift != null || overnight },overnight)
             require(result.status!=DayStatus.BLOCKED) { "Normal Punch In closes at ${p.latestStart}." }
             val conversion=v["coffMinutesPerDay"]?.toIntOrNull()
             val credits=if(extra==ExtraWork.C_OFF && conversion!=null && conversion>0)
@@ -218,7 +234,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         }
     }
 
-    suspend fun correct(date:String,inAt:Long,outAt:Long?,reason:String) = db.withTransaction {
+    suspend fun correct(date:String,inAt:Long,outAt:Long?,reason:String,extraWork:String?=null) = db.withTransaction {
         val v=config()
         val now=clock.millis()
         val today=at(now,zone(v)).toLocalDate()
@@ -231,15 +247,24 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val old=dao.day(date)
         val punchZone = old?.let { ZoneId.of(it.zone) } ?: zone(v)
         require(at(inAt, punchZone).toLocalDate() == day &&
-            (outAt == null || (outAt > inAt && at(outAt, punchZone).toLocalDate() == day))) {
-            "Punch times must be on the selected day, with Punch Out after Punch In."
+            (outAt == null || (outAt > inAt && at(outAt, punchZone).toLocalDate() in day..day.plusDays(1) &&
+                outAt - inAt <= Duration.ofHours(24).toMillis()))) {
+            "Punch In must be on the selected day and Punch Out must follow within 24 hours."
         }
-        require(old == null || old.inAt != inAt || old.outAt != outAt) { "Punch times are unchanged." }
         val base=old ?: newDay(day,inAt,v)
+        val baseRules: Map<String, String> = json.fromJson(base.rules, settingsType)
+        val offDay = base.isHoliday || day.dayOfWeek !in policy(baseRules, day).workingDays
+        val classification = extraWork ?: base.extraWork
+        require(if (offDay) classification in setOf("OT", "C-OFF") else classification.isEmpty()) {
+            "Choose OT or C-OFF for this extra workday."
+        }
+        require(old == null || old.inAt != inAt || old.outAt != outAt || old.extraWork != classification) {
+            "Punch times and classification are unchanged."
+        }
         // A correction that supplies the first departure also closes an open record under the new rule.
-        val priorRules:Map<String,String> = json.fromJson(base.rules,settingsType)
+        val priorRules = baseRules
         val rules=if(old != null && old.outAt == null && outAt != null) withCurrentDeparturePolicy(priorRules) else priorRules
-        val row=base.copy(inAt=inAt,outAt=outAt,rules=if(rules===priorRules) base.rules else json.toJson(rules),
+        val row=base.copy(inAt=inAt,outAt=outAt,extraWork=classification,rules=if(rules===priorRules) base.rules else json.toJson(rules),
             inLocation=if(old?.inAt==inAt) old.inLocation else null,
             outLocation=if(old?.outAt==outAt) old?.outLocation else null)
         dao.put(row)
@@ -263,6 +288,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val target=LocalDate.parse(date)
         require(type in setOf("CL","C-OFF","LOP") && halfDays in 1..2)
         val day=dao.day(date)
+        val workPolicy = policy(config(), target)
+        require(day?.isHoliday != true && dao.holiday(date)?.enabled != true && target.dayOfWeek in workPolicy.workingDays) {
+            "Leave can only be recorded on a scheduled workday."
+        }
         require(day==null || (day.status=="HALF_DAY" && halfDays==1)) { "Leave overlaps recorded attendance." }
         val existing=activeLeaves()
         require(existing.none { it.date==date }) { "Leave already exists for this date." }
@@ -286,18 +315,62 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(owner==null || owner==userId) { "This local database belongs to another account." }
         dao.put(Meta("owner",userId))
     }
+    suspend fun unlinkAccount() = db.withTransaction {
+        for (event in dao.allEvents()) {
+            dao.put(ArchivedEdit(event.id, event.stream, event.kind, event.key, event.payload,
+                clock.millis(), event.error ?: "Account unlinked"))
+            dao.remove(event.id)
+        }
+        dao.clearConflicts()
+        dao.clearRevisions()
+        dao.clearOwner()
+    }
+
+    suspend fun quarantineRemote(kind: String, key: String, payload: String, revision: Long) {
+        dao.put(ArchivedEdit("remote-$revision", "$kind/$key", kind, key, payload, clock.millis(),
+            "Invalid cloud record skipped"))
+    }
+
+    suspend fun keepLocal(stream: String) = db.withTransaction {
+        val conflict = requireNotNull(dao.conflict(stream)) { "Conflict is unavailable." }
+        require(stream.substringBefore('/') in setOf("profile", "setting", "holiday", "leave")) {
+            "Apply the cloud punch first, then correct it in History."
+        }
+        val events = dao.events(stream)
+        val latest = requireNotNull(events.lastOrNull())
+        for (event in events) {
+            dao.put(ArchivedEdit(event.id, stream, event.kind, event.key, event.payload, clock.millis(), event.error))
+            dao.remove(event.id)
+        }
+        dao.put(Revision(stream, conflict.revision))
+        dao.enqueue(latest.copy(sequence = 0, id = uid(), baseRevision = conflict.revision, error = null))
+        dao.clearConflict(stream)
+    }
+
+    suspend fun retryRejected(id: String) = db.withTransaction {
+        val event = requireNotNull(dao.event(id)) { "Edit is unavailable." }
+        require(dao.conflict(event.stream) == null) { "Resolve the cloud conflict first." }
+        dao.update(event.copy(error = null))
+    }
+
     suspend fun pending():List<Mutation> = dao.pending().map { proposal ->
         // Older clients used the work timezone for unsent edits. Preserve the action instant
         // and mutation identity, but send the month the server derives from that same instant.
-        if (proposal.kind != "correction") proposal else {
+        if (proposal.kind != "correction") proposal else runCatching {
             val body = JsonParser.parseString(proposal.payload).asJsonObject
             val month = CorrectionQuota.monthAt(body.get("at").asLong).toString()
             if (body.get("actionMonth")?.takeIf { it.isJsonPrimitive }?.asString == month) proposal else {
                 body.addProperty("actionMonth", month)
                 proposal.copy(payload = body.toString())
             }
-        }
+        }.getOrDefault(proposal)
     }
+    suspend fun quarantineOutgoing(id: String, reason: String) = db.withTransaction {
+        val edit = dao.event(id) ?: return@withTransaction
+        dao.put(ArchivedEdit(id, edit.stream, edit.kind, edit.key, edit.payload, clock.millis(), reason))
+        dao.update(edit.copy(error = reason))
+    }
+
     suspend fun block(id:String,reason:String) = db.withTransaction {
         dao.event(id)?.let { dao.update(it.copy(error=reason.take(1000))) }
     }
@@ -322,6 +395,11 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         if(kind=="correction" && revision<=known) dao.put(json.fromJson(body,Correction::class.java))
         if(revision<=known) return@withTransaction true
         if(dao.head(stream)!=null) {
+            if (kind == "correction") {
+                val audit = json.fromJson(body, Correction::class.java)
+                require(audit.id == key)
+                dao.put(audit)
+            }
             stageConflict(kind,key,payload,revision)
             return@withTransaction false
         }

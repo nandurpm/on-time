@@ -22,7 +22,6 @@ import dev.ontime.data.*
 import dev.ontime.device.AvailableUpdateNotice
 import dev.ontime.device.UpdateAlerts
 import dev.ontime.device.Reminders
-import dev.ontime.reports.MonthlyReportWorker
 import dev.ontime.reports.ReportsScreen
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -53,7 +52,7 @@ class MainActivity : FragmentActivity() {
         UpdateAlerts.schedule(this)
         val store = Store.get(this)
         Reminders.schedule(this)
-        MonthlyReportWorker.schedule(this)
+        androidx.work.WorkManager.getInstance(this).cancelUniqueWork("on-time-monthly-report")
         Cloud.sync(this)
         setContent { OnTimeTheme { App(this, store, updateRequest) } }
     }

@@ -72,7 +72,7 @@ fun Dashboard(
             "Punch In closed at ${middayCutoff.format(clockFormat)}. Use History to make a correction."
         else -> null
     }
-    val monthly = days.filter { it.date.startsWith(month) }
+    val monthly = remember(days, month) { days.filter { it.date.startsWith(month) } }
     val recordedIn = day?.inAt != null
     val complete = day?.outAt != null
     var permission by remember(today) { mutableIntStateOf(0) }
@@ -101,19 +101,19 @@ fun Dashboard(
     val workMinutes = if (complete) day!!.workedMinutes
         else day?.inAt?.let { ((now.toInstant().toEpochMilli() - it) / 60000).toInt().coerceAtLeast(0) } ?: 0
 
-    fun punch(isIn: Boolean, shift: PunchShift = PunchShift.REGULAR) {
-        if (busy || verifying || (if (isIn) recordedIn else !recordedIn || complete)) return
+    fun punch(isIn: Boolean, shift: PunchShift = PunchShift.REGULAR, prior: Day? = null) {
+        if (busy || verifying || (if (isIn) recordedIn else prior == null && (!recordedIn || complete))) return
         if (isIn && punchInBlockedReason != null) return
         if (isIn && !off && shift == PunchShift.REGULAR && requiresShiftChoice(ZonedDateTime.now(zone).toLocalTime())) {
             askShift = true
             return
         }
-        val choice = extra.takeIf { off }.orEmpty()
-        if (off && choice.isEmpty()) {
+        val choice = prior?.extraWork ?: extra.takeIf { off }.orEmpty()
+        if (prior == null && off && choice.isEmpty()) {
             run("Choose OT or C-OFF for this day.") {}
             return
         }
-        val permissionMinutes = permission.takeIf { !off && it in available } ?: 0
+        val permissionMinutes = permission.takeIf { prior == null && !off && it in available } ?: 0
         verifying = true
         verifyPunch(activity, prefs.biometric) { allowed, note ->
             if (!allowed) run(note) {}
@@ -125,7 +125,7 @@ fun Dashboard(
                         Fix(it.latitude, it.longitude, it.accuracy, it.time)
                     } else null
                     if (isIn) store.punchIn(fix, timestamp, choice, shift)
-                    else store.punchOut(permissionMinutes, choice, fix, timestamp)
+                    else store.punchOut(permissionMinutes, choice, fix, timestamp, prior?.date)
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     Reminders.schedule(activity)
                 }
@@ -181,7 +181,10 @@ fun Dashboard(
                 savedShift == PunchShift.HALF_DAY.name -> "Half Day selected"
                 else -> "Shift  $start – $end"
             }, color = Muted)
-            if (recordedIn) Detail("Punch In", displayTime(day?.inAt, zone))
+            if (recordedIn) {
+                Detail("Punch In", displayTime(day?.inAt, zone))
+                Detail("Work time", duration(workMinutes))
+            }
             if (complete) {
                 Detail("Punch Out", displayTime(day?.outAt, zone))
             } else {
@@ -246,6 +249,11 @@ fun Dashboard(
         priorOpen?.let { entry ->
             Section("Missing Punch Out") {
                 Text(entry.date, color = Muted)
+                val arrival = entry.inAt ?: 0L
+                if (now.toInstant().toEpochMilli() - arrival < Duration.ofHours(24).toMillis()) {
+                    SwipePunchAction("Punch Out for ${entry.date}", !busy && !verifying,
+                        onAccessiblePunch = { openHistory(entry.date) }) { punch(false, prior = entry) }
+                }
                 TextButton(onClick = { openHistory(entry.date) }) { Text("Review in History") }
             }
         }
@@ -255,6 +263,7 @@ fun Dashboard(
             val location = if (complete) day?.outLocation else day?.inLocation
             Detail("Location", if (location != null) "Captured" else if (prefs.gps) "Optional · no fix" else "Off")
         }
+        Text("This month", style = MaterialTheme.typography.titleLarge)
         BoxWithConstraints {
             val columns = when {
                 LocalDensity.current.fontScale >= 1.45f || maxWidth < 295.dp -> 1
@@ -262,7 +271,7 @@ fun Dashboard(
                 else -> 2
             }
             val metrics = listOf(
-                Triple("Work hours", duration(workMinutes), Blue),
+                Triple("Work hours", duration(monthly.sumOf { it.workedMinutes }), Blue),
                 Triple("Late used", "$lateUsed / $lateLimit", Orange),
                 Triple("CL balance", cl.toString().removeSuffix(".0"), Green),
                 Triple("OT hours", duration(monthly.sumOf { it.otMinutes }), Blue),

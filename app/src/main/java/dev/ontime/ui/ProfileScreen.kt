@@ -62,11 +62,13 @@ fun ProfileScreen(
     var section by rememberSaveable { mutableStateOf(if (Cloud.email(activity) == null) "Cloud account" else "") }
     var edit by remember { mutableStateOf<PolicyField?>(null) }
     var addHoliday by remember { mutableStateOf(false) }
+    var unlink by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var holidayDate by remember { mutableStateOf("") }
     var holidayName by remember { mutableStateOf("") }
     var greeting by remember { mutableStateOf("") }
     val conflicts by store.conflicts.collectAsState(initial = emptyList())
+    val blocked by store.blockedEdits.collectAsState(initial = emptyList())
     val archived by store.archived.collectAsState(initial = emptyList())
     var conflictStream by remember { mutableStateOf<String?>(null) }
     val sections =
@@ -181,6 +183,16 @@ fun ProfileScreen(
                             }
                             "Work calendar" -> {
                                 CalendarImport(store, run)
+                                Text("Bundled Tamil Nadu holiday packs add missing dates and keep your calendar edits.",
+                                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                                bundledHolidayPacks.keys.sorted().forEach { year ->
+                                    OutlinedButton(onClick = {
+                                        run("Imported Tamil Nadu holidays for $year") {
+                                            store.importHolidayPack(year)
+                                            Reminders.schedule(activity)
+                                        }
+                                    }) { Text("Import $year holiday pack") }
+                                }
                                 OutlinedButton(
                                     onClick = {
                                         holidayDate = ""
@@ -249,20 +261,30 @@ fun ProfileScreen(
                                         Text("Review conflict")
                                     }
                                 }
+                                blocked.filter { edit -> conflicts.none { it.stream == edit.stream } }.forEach { edit ->
+                                    Text("${edit.key} · ${edit.error}", color = Muted)
+                                    TextButton(onClick = {
+                                        run("Retry requested") { store.retryRejected(edit.id); Cloud.sync(activity) }
+                                    }) { Text("Retry edit") }
+                                }
                                 if (archived.isNotEmpty()) {
                                     Text("Archived local edits")
                                     archived.forEach {
                                         Text(
                                             "${it.stream} · ${Instant.ofEpochMilli(it.archivedAt)}"
                                         )
-                                        Text(it.payload, style = MaterialTheme.typography.bodySmall)
+                                        it.issue?.let { issue -> Text(issue, style = MaterialTheme.typography.bodySmall) }
                                     }
                                 }
                                 val email = Cloud.email(activity)
                                 Text(email ?: "Local profile", color = Ink)
                                 Text(cloudState, color = Muted)
+                                Cloud.lastSynced(activity).takeIf { it > 0 }?.let {
+                                    Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}", color = Muted)
+                                }
                                 if (email == null) {
                                     SignInForm(activity) {}
+                                    TextButton(onClick = { unlink = true }) { Text("Unlink local profile") }
                                 } else {
                                     Button(
                                         onClick = { run("Sync requested") { Cloud.sync(activity) } }
@@ -409,12 +431,34 @@ fun ProfileScreen(
                         }
                     }
                 ) {
-                    Text("Apply and archive")
+                    Text("Take cloud copy")
                 }
             },
-            dismissButton = { TextButton(onClick = { conflictStream = null }) { Text("Cancel") } },
+            dismissButton = {
+                if (stream.substringBefore('/') in setOf("profile", "setting", "holiday", "leave") &&
+                    conflicts.any { it.stream == stream && it.kind != "missing" }) {
+                    TextButton(onClick = {
+                        run("Local copy queued") {
+                            store.keepLocal(stream)
+                            conflictStream = null
+                            Cloud.sync(activity)
+                        }
+                    }) { Text("Keep mine") }
+                } else TextButton(onClick = { conflictStream = null }) { Text("Cancel") }
+            },
         )
     }
+    if (unlink) AlertDialog(
+        onDismissRequest = { unlink = false },
+        title = { Text("Unlink local profile?") },
+        text = { Text("Attendance remains on this device. Pending edits are archived and will stop syncing to the previous account.") },
+        confirmButton = {
+            TextButton(onClick = {
+                run("Local profile unlinked") { Cloud.unlinkLocal(activity); unlink = false }
+            }) { Text("Unlink") }
+        },
+        dismissButton = { TextButton(onClick = { unlink = false }) { Text("Cancel") } },
+    )
     if (delete)
         AlertDialog(
             onDismissRequest = { delete = false },

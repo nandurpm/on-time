@@ -4,6 +4,8 @@ import android.app.TimePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,7 +35,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val currentTime by produceState(Instant.now()) {
         while (true) {
             value = Instant.now()
-            delay(5_000)
+            delay(30_000)
         }
     }
     val today = currentTime.atZone(zone).toLocalDate()
@@ -51,6 +53,11 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val leaveMap = leaves.groupBy { it.date }
     val workdays = (settings["workingDays"] ?: "1,2,3,4,5,6").split(",").map(String::trim)
     val dates = (1..month.lengthOfMonth()).map { month.atDay(it) }
+    fun isAbsent(date: LocalDate): Boolean {
+        val key = date.toString()
+        return date < today && key !in byDate && key !in leaveMap && key !in holidayMap &&
+            date.dayOfWeek.value.toString() in workdays
+    }
     fun label(date: LocalDate): String {
         val key = date.toString()
         val record = byDate[key]
@@ -60,6 +67,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             !leaveMap[key].isNullOrEmpty() -> leaveMap[key].orEmpty().joinToString { it.type }
             key in holidayMap -> holidayMap.getValue(key).name
             date.dayOfWeek.value.toString() !in workdays -> "Weekly off"
+            isAbsent(date) -> "Absent"
             else -> "No entry"
         }
     }
@@ -97,9 +105,10 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 "Weekly off" -> date.dayOfWeek.value.toString() !in workdays && key !in holidayMap
                 "C-OFF" ->
                     d?.extraWork == "C-OFF" || leaveMap[key].orEmpty().any { it.type == "C-OFF" }
+                "Absent" -> isAbsent(date)
                 "Missing punch" -> d?.inAt != null && d.outAt == null && date < today
                 else ->
-                    d != null ||
+                    isAbsent(date) || d != null ||
                         key in holidayMap ||
                         key in leaveMap ||
                         date.dayOfWeek.value.toString() !in workdays
@@ -132,7 +141,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         )
     }
     val halfDayWorked = rec?.status == "HALF_DAY"
-    val canRecordLeave = recordedLeave.isEmpty() && (rec == null || halfDayWorked)
+    val workdayForLeave = selected !in holidayMap && rec?.isHoliday != true &&
+        chosen.dayOfWeek.value.toString() in workdays
+    val canRecordLeave = workdayForLeave && recordedLeave.isEmpty() && (rec == null || halfDayWorked)
     val canApplyCompOff = remember(chosen, all, leaves, canRecordLeave, halfDayWorked) {
         halfDayWorked && canRecordLeave &&
             runCatching { compOffRemaining(chosen, all, leaves) >= 0.5 }.getOrDefault(false)
@@ -161,6 +172,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 BrandHeader()
                 SkylineHeader("Attendance History", month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)))
+                val monthRows = all.filter { it.date.startsWith(monthText) }
+                Text("${monthRows.count { it.status == "FULL_DAY" }} present · ${monthRows.count { it.late }} late · ${dates.count { it.toString() in leaveMap }} leave",
+                    color = Muted, style = MaterialTheme.typography.bodyMedium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (calendar) {
                         Button({ calendar = true }, Modifier.weight(1f)) { Text("Calendar") }
@@ -170,7 +184,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         Button({ calendar = false }, Modifier.weight(1f)) { Text("Entries") }
                     }
                 }
-                if (!calendar) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton({ navigate(-1) }) { Text("Previous month") }
                     TextButton({ navigate(1) }) { Text("Next month") }
                 }
@@ -178,8 +192,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         }
         if (calendar) item {
             Section(month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { navigate(-1) }) { Text("Previous") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     TextButton(
                         onClick = {
                             monthText = YearMonth.from(today).toString()
@@ -188,7 +201,6 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     ) {
                         Text("Today")
                     }
-                    TextButton(onClick = { navigate(1) }) { Text("Next") }
                 }
                 Row {
                     listOf("M", "T", "W", "T", "F", "S", "S").forEach {
@@ -197,6 +209,17 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         }
                     }
                 }
+                val dateNavigation by rememberUpdatedState<(Long) -> Unit> { navigate(it) }
+                Column(Modifier.pointerInput(Unit) {
+                    var drag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onDragEnd = {
+                            if (drag < -48.dp.toPx()) dateNavigation(1)
+                            if (drag > 48.dp.toPx()) dateNavigation(-1)
+                        },
+                    ) { _, amount -> drag += amount }
+                }) {
                 val offset = month.atDay(1).dayOfWeek.value - 1
                 for (week in 0 until (offset + dates.size + 6) / 7) Row {
                     for (i in 0..6) {
@@ -223,6 +246,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
                                         date.dayOfMonth.toString(),
+                                        style = if (date == today) MaterialTheme.typography.titleSmall.copy(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline) else MaterialTheme.typography.bodyMedium,
                                         color = if (date == chosen) selectedText else Ink,
                                     )
                                     if (
@@ -241,6 +265,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         }
                     }
                 }
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     StatusPill("Present", Green)
                     StatusPill("Late / half-day", Orange)
@@ -249,6 +274,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 }
             }
         }
+
         item {
             Section(chosen.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))) {
                 StatusPill(label(chosen), tint(chosen) ?: Blue)
@@ -322,8 +348,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     Detail(entry.type, "${entry.halfDays / 2.0} days")
                     if (rec?.hasLeaveConflict(entry) == true) {
                         Text("Leave overlaps attendance. Review the punches or cancel the leave entry.", color = Orange)
-                        TextButton(onClick = { dialog = "cancelLeave" }) { Text("Cancel leave entry") }
                     }
+                    TextButton(onClick = { dialog = "cancelLeave" }) { Text("Cancel leave entry") }
                 }
                 Detail("Corrections · $quotaMonthName", quotaLabel)
                 if (correctionsRemaining == 0) {
@@ -363,6 +389,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         "Weekly off",
                         "C-OFF",
                         "Missing punch",
+                        "Absent",
                     )
                     .forEach {
                         FilterChip(
@@ -401,14 +428,20 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         val context = LocalContext.current
         var arrival by remember(selected) { mutableStateOf(rec?.inAt) }
         var end by remember(selected) { mutableStateOf(rec?.outAt) }
+        val offDay = (rec?.isHoliday ?: (selected in holidayMap)) ||
+            chosen.dayOfWeek.value.toString() !in workdays
+        var extraWork by remember(selected) { mutableStateOf(rec?.extraWork.orEmpty()) }
+        var nextDay by remember(selected) { mutableStateOf(rec?.outAt?.let {
+            Instant.ofEpochMilli(it).atZone(recordZone).toLocalDate() > chosen
+        } ?: false) }
         var reason by remember(selected) { mutableStateOf("") }
         var validationRequested by remember(selected) { mutableStateOf(false) }
         var selectionError by remember(selected) { mutableStateOf("") }
-        fun chooseTime(current: Long?, fallback: LocalTime, onTimeSelected: (Long) -> Unit) {
+        fun chooseTime(current: Long?, fallback: LocalTime, date: LocalDate = chosen, onTimeSelected: (Long) -> Unit) {
             val initial = current?.let { Instant.ofEpochMilli(it).atZone(recordZone).toLocalTime() }
                 ?: fallback
             TimePickerDialog(context, { _, hour, minute ->
-                val time = chosen.atTime(hour, minute)
+                val time = date.atTime(hour, minute)
                 val offsets = recordZone.rules.getValidOffsets(time)
                 if (offsets.isEmpty()) {
                     selectionError = "This time is skipped by a clock change. Choose another time."
@@ -423,7 +456,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 }
             }, initial.hour, initial.minute, android.text.format.DateFormat.is24HourFormat(context)).show()
         }
-        val now = currentTime.toEpochMilli()
+        val now = System.currentTimeMillis()
         val inTime = arrival
         val outTime = end
         val error = when {
@@ -433,7 +466,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             inTime == null -> ""
             inTime > now || (outTime != null && outTime > now) -> "Punch times cannot be in the future."
             outTime != null && outTime <= inTime -> "Punch Out must be after Punch In."
-            rec != null && rec.inAt == inTime && rec.outAt == outTime && validationRequested -> "Change at least one punch time."
+            rec != null && rec.inAt == inTime && rec.outAt == outTime && rec.extraWork == extraWork && validationRequested -> "Change a punch time or classification."
+            offDay && extraWork.isEmpty() -> "Choose OT or C-OFF."
             reason.trim().length > 2000 -> "Use 2000 characters or fewer for the reason."
             reason.isBlank() && validationRequested -> "Enter a reason for the correction."
             else -> ""
@@ -450,8 +484,14 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     OutlinedButton(onClick = { chooseTime(arrival, LocalTime.of(8, 15)) { arrival = it } }, modifier = Modifier.fillMaxWidth()) {
                         Text("Punch In: ${arrival?.let { displayTime(it, recordZone) } ?: "Choose time"}")
                     }
-                    OutlinedButton(onClick = { chooseTime(end, LocalTime.of(17, 0)) { end = it } }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { chooseTime(end, LocalTime.of(17, 0), if (nextDay) chosen.plusDays(1) else chosen) { end = it } }, modifier = Modifier.fillMaxWidth()) {
                         Text("Punch Out: ${end?.let { displayTime(it, recordZone) } ?: "Choose time (optional)"}")
+                    }
+                    Toggle("Punch Out is the next day", nextDay) { nextDay = it; end = null }
+                    if (offDay) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("OT", "C-OFF").forEach { option ->
+                            FilterChip(extraWork == option, { extraWork = option }, { Text(option) })
+                        }
                     }
                     if (outTime != null) TextButton(onClick = { end = null; selectionError = "" }) {
                         Text("Clear Punch Out")
@@ -477,9 +517,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     onClick = {
                         validationRequested = true
                         if (error.isBlank() && inTime != null && reason.isNotBlank() &&
-                            (rec == null || rec.inAt != inTime || rec.outAt != outTime)) {
+                            (rec == null || rec.inAt != inTime || rec.outAt != outTime || rec.extraWork != extraWork)) {
                             run("Correction saved") {
-                                store.correct(selected, inTime, outTime, reason.trim())
+                                store.correct(selected, inTime, outTime, reason.trim(), extraWork.takeIf { offDay })
                                 dev.ontime.device.Reminders.schedule(context)
                                 dialog = ""
                             }

@@ -273,6 +273,45 @@ class StoreTest {
         Assert.assertTrue(store.pending().any { it.kind == "setting" })
     }
 
+    @Test fun leaveRejectsHolidaysAndWeeklyOffs() = runBlocking {
+        store.setHoliday("2026-12-04", "Company holiday")
+        for (date in listOf("2026-12-04", "2026-12-06")) {
+            Assert.assertTrue(runCatching { store.recordLeave(date, "CL", 2) }.isFailure)
+        }
+        Assert.assertTrue(store.leave.first().isEmpty())
+    }
+
+    @Test fun punchOutAfterMidnightClosesTheOriginalWorkDate() = runBlocking {
+        store.punchIn()
+        current = LocalDateTime.parse("2026-12-04T00:10")
+        store.punchOut(workDate = "2026-12-03")
+        val row = store.days.first().single()
+        Assert.assertEquals("2026-12-03", row.date)
+        Assert.assertEquals("FULL_DAY", row.status)
+        Assert.assertEquals(430, row.otMinutes)
+        Assert.assertEquals(epoch(current), row.outAt)
+    }
+
+    @Test fun quarantinedEditDoesNotBlockAnotherStream() = runBlocking {
+        store.setting("annualCL", "12")
+        store.setting("breakMinutes", "10")
+        val edits = store.pending()
+        store.quarantineOutgoing(edits[0].id, "Rejected")
+        Assert.assertEquals(edits[1].id, store.pending().single().id)
+        Assert.assertEquals(edits[0].payload, store.archived.first().single().payload)
+    }
+
+    @Test fun unlinkRetainsAttendanceAndAllowsAnotherOwner() = runBlocking {
+        store.bindAccount("old")
+        store.punchIn()
+        store.unlinkAccount()
+        Assert.assertNull(store.boundAccount())
+        Assert.assertTrue(store.pending().isEmpty())
+        Assert.assertEquals(1, store.days.first().size)
+        store.bindAccount("new")
+        Assert.assertEquals("new", store.boundAccount())
+    }
+
     @Test fun rejectedPunchLeavesNoPartialRecord() = runBlocking {
         current=current.withHour(13)
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)

@@ -236,12 +236,24 @@ object Cloud {
             describe(c,if(revoked) "Signed out · local records retained" else "Signed out locally · remote logout unavailable")
         } }
     }
+    suspend fun unlinkLocal(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
+        require(email(context) == null) { "Sign out before unlinking this device." }
+        Store.get(context).unlinkAccount()
+        prefs(context).edit().clear().commit()
+        describe(context, "Device unlinked · local records retained")
+    } }
+
+    fun lastSynced(context: Context): Long = prefs(context).getLong("last_synced", 0)
+
     suspend fun deleteAccount(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
         val token = requireNotNull(access(context)) { "Sign in to delete your cloud account." }
         request("/rest/v1/rpc/ontime_delete_account",token,JSONObject())
-        prefs(context).edit().clear().commit()
-        WorkManager.getInstance(context).cancelUniqueWork("ontime-periodic")
-        describe(context,"Cloud account deleted · local records retained")
+        withContext(NonCancellable) {
+            Store.get(context).unlinkAccount()
+            prefs(context).edit().clear().commit()
+            WorkManager.getInstance(context).cancelUniqueWork("ontime-periodic")
+            describe(context,"Cloud account deleted · local records retained")
+        }
     } }
     fun sync(context: Context) {
         if (email(context)==null) return
@@ -288,10 +300,24 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                 var pending = store.pending()
                 while (pending.isNotEmpty()) {
                     for (m in pending) {
-                        val payload = JSONObject().put("p_id",m.id).put("p_kind",m.kind).put("p_key",m.key)
-                            .put("p_base",m.baseRevision).put("p_body",JSONObject(m.payload))
-                        val token = Cloud.access(c)
-                        val reply = JSONObject(request("/rest/v1/rpc/ontime_write", token, payload))
+                        val token = requireNotNull(Cloud.access(c))
+                        val reply = try {
+                            val body = JSONObject(m.payload)
+                            val payload = JSONObject().put("p_id",m.id).put("p_kind",m.kind).put("p_key",m.key)
+                                .put("p_base",m.baseRevision).put("p_body",body)
+                            JSONObject(request("/rest/v1/rpc/ontime_write", token, payload))
+                        } catch (e: CloudError) {
+                            if (e.statusCode !in setOf(400, 409, 422)) throw e
+                            store.quarantineOutgoing(m.id, "Cloud rejected this edit (HTTP ${e.statusCode})")
+                            continue
+                        } catch (e: org.json.JSONException) {
+                            // A corrupt request can be isolated. An invalid server response may be transient.
+                            try { JSONObject(m.payload) } catch (_: org.json.JSONException) {
+                                store.quarantineOutgoing(m.id, "Invalid local edit")
+                                continue
+                            }
+                            throw IOException("Invalid sync response", e)
+                        }
                         if (reply.isNull("issue")) {
                             store.ack(m.id, reply.getLong("revision"))
                         } else {
@@ -322,19 +348,25 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                     for (i in 0 until page.length()) {
                         val change = page.getJSONObject(i)
                         val revision = change.getLong("revision")
-                        if (!store.applyRemote(change.getString("kind"),change.getString("record_key"),
-                                change.getJSONObject("body").toString(),revision)) {
-                            conflict = true
-                            break
+                        val kind = change.getString("kind")
+                        val key = change.getString("record_key")
+                        val payload = change.get("body").toString()
+                        try {
+                            if (!store.applyRemote(kind, key, payload, revision)) conflict = true
+                        } catch (e: RuntimeException) {
+                            if (e is CancellationException || (e !is IllegalArgumentException &&
+                                e !is IllegalStateException && e !is java.time.DateTimeException &&
+                                e !is com.google.gson.JsonParseException && e !is NullPointerException)) throw e
+                            store.quarantineRemote(kind, key, payload, revision)
                         }
                         cursor = revision
                         prefs(c).edit().putLong("cursor",cursor).commit()
                     }
-                } while (page.length()==100 && !conflict)
+                } while (page.length()==100)
                 if (cursor != previousCursor) dev.ontime.device.Reminders.schedule(c)
-                if (conflict || store.blockedCount.first() > 0) Cloud.describe(c,"Conflict needs attention")
+                prefs(c).edit().putLong("last_synced",System.currentTimeMillis()).apply()
+                if (conflict || store.conflicts.first().isNotEmpty() || store.blockedCount.first() > 0) Cloud.describe(c,"Sync completed · edits need attention")
                 else {
-                    prefs(c).edit().putLong("last_synced",System.currentTimeMillis()).apply()
                     Cloud.describe(c,"Synced · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
                 }
                 Result.success()
