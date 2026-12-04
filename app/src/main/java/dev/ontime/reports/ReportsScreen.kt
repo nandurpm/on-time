@@ -3,6 +3,9 @@ package dev.ontime.reports
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -80,8 +83,12 @@ fun ReportsScreen(store: Store) {
                         val sweep = ((pct ?: 0.0) * 3.6).toFloat().coerceIn(0f, 360f)
                         drawArc(chartGreen, -90f, sweep, false, Offset(inset,inset), ring, style=Stroke(inset))
                     }
-                    Text(pct?.let { String.format(Locale.getDefault(), "%.0f%%", it) } ?: "—",
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(pct?.let { String.format(Locale.getDefault(), "%.0f%%", it) } ?: "—",
+                            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                        if (LocalDensity.current.fontScale < 1.35f) Text("Attendance",
+                            color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
             val totals: @Composable (Modifier) -> Unit = { modifier ->
@@ -130,13 +137,39 @@ fun ReportsScreen(store: Store) {
             val peak = worked.maxOfOrNull {
                 it.day?.takeIf { day -> day.outAt != null }?.workedMinutes ?: 0
             }?.coerceAtLeast(1) ?: 1
-            worked.forEach { line ->
-                val day = requireNotNull(line.day)
-                val label = line.date.format(DateTimeFormatter.ofPattern("d MMM"))
-                if (day.outAt == null) Detail(label, if (line.date == today) "In progress" else "Missing punch out")
-                else {
-                    Detail(label, duration(day.workedMinutes))
-                    LinearProgressIndicator(progress = { day.workedMinutes.toFloat() / peak }, modifier = Modifier.fillMaxWidth())
+            if (LocalDensity.current.fontScale >= 1.4f) {
+                worked.forEach { line ->
+                    val day = requireNotNull(line.day)
+                    Detail(line.date.format(DateTimeFormatter.ofPattern("d MMM")),
+                        if (day.outAt != null) duration(day.workedMinutes)
+                        else if (line.date == today) "In progress" else "Missing punch out")
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    worked.forEach { line ->
+                        val day = requireNotNull(line.day)
+                        val complete = day.outAt != null
+                        val label = line.date.format(DateTimeFormatter.ofPattern("d MMM"))
+                        val value = if (complete) duration(day.workedMinutes)
+                            else if (line.date == today) "Open" else "Missing out"
+                        Column(Modifier.width(70.dp).semantics(mergeDescendants = true) {},
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(value, color = if (complete) Ink else Muted, style = MaterialTheme.typography.labelMedium,
+                                textAlign = TextAlign.Center)
+                            Box(Modifier.height(84.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                                val height = if (complete) (80 * day.workedMinutes.toFloat() / peak).coerceAtLeast(2f) else 18f
+                                Box(Modifier.width(34.dp).height(height.dp)
+                                    .background(if (complete) chartBlue else chartLine, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)))
+                            }
+                            Text(label, color = Muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                if (worked.any { it.day?.outAt == null }) {
+                    Text("Open or missing punches are not counted as completed hours.", color = Muted,
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

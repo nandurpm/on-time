@@ -165,7 +165,8 @@ fun OnTimeTheme(dynamicColors: Boolean = false, appearance: String? = null, cont
 fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface, shadowElevation = 0.dp, border = BorderStroke(1.dp, Line),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = if (LocalOnTimePalette.current.dark) 0.dp else 2.dp, border = BorderStroke(1.dp, Line),
     ) {
         Column(
             Modifier.fillMaxWidth().padding(18.dp),
@@ -271,6 +272,19 @@ internal fun MetricTile(label: String, value: String, tint: Color, modifier: Mod
             Box(Modifier.size(7.dp).background(tint, RoundedCornerShape(50)))
             Text(label, color = Muted, style = MaterialTheme.typography.labelMedium)
             Text(value, style = MaterialTheme.typography.titleMedium, color = Ink, fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+internal val PunchOutRed: Color
+    @Composable get() = if (LocalOnTimePalette.current.dark) Color(0xFFFF9B9F) else Color(0xFFA7252E)
+
+@Composable
+internal fun PunchMetric(label: String, value: String, tint: Color, modifier: Modifier = Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(14.dp), color = tint.copy(alpha = .10f)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(3.dp)) {
+            Text(label, color = Muted, style = MaterialTheme.typography.labelMedium)
+            Text(value, color = tint, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
         }
     }
 }

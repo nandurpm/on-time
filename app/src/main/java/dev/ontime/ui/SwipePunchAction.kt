@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -86,7 +88,7 @@ internal fun SwipePunchAction(
     val ready = punchSwipeComplete(progress)
     val action = label.lowercase(Locale.ENGLISH)
     val hint = when {
-        saving -> "Saving…"
+        saving -> if (kind == PunchSwipeKind.IN) "Punching in…" else "Punching out…"
         !enabled -> "Swipe unavailable"
         ready -> "Release to $action"
         progress > 0f -> "${(progress * 100).roundToInt()}% · Keep swiping"
@@ -96,6 +98,7 @@ internal fun SwipePunchAction(
 
     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
         contentDescription = label
+        if (saving) stateDescription = hint
         if (enabled) customActions = listOf(CustomAccessibilityAction("Confirm $label") {
             onAccessiblePunch()
             true
@@ -126,49 +129,66 @@ internal fun SwipePunchAction(
                     )
                 },
             shape = shape,
-            color = if (enabled) punchColors.track else colors.surfaceVariant,
+            color = if (enabled || saving) punchColors.track else colors.surfaceVariant,
             contentColor = colors.onSurfaceVariant,
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(inset)) {
                 val width = (maxWidth - handle).coerceAtLeast(0.dp)
-                if (progress > 0f) {
-                    Box(Modifier.align(Alignment.CenterStart)
-                        .width(handle + width * dragOffset).height(handle)
-                        .background(punchColors.handle.copy(alpha = .16f), shape))
-                }
-                SwipeArrow(
-                    tint = if (enabled) punchColors.handle else colors.onSurfaceVariant,
-                    rtl = rtl,
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(horizontal = 14.dp).size(20.dp),
-                )
-                if (progress < .55f) Text(
-                    hint, Modifier.align(Alignment.Center).padding(horizontal = 54.dp, vertical = 8.dp)
-                        .clearAndSetSemantics {},
-                    color = if (enabled) punchColors.handle else colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                )
+                if (saving) {
+                    Row(Modifier.align(Alignment.Center).padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {},
+                            color = punchColors.handle, strokeWidth = 2.dp)
+                        Text(hint, color = punchColors.handle, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clearAndSetSemantics {})
+                    }
+                } else {
+                    if (progress > 0f) {
+                        Box(Modifier.align(Alignment.CenterStart)
+                            .width(handle + width * dragOffset).height(handle)
+                            .background(punchColors.handle.copy(alpha = .16f), shape))
+                    }
+                    SwipeArrow(
+                        tint = if (enabled) punchColors.handle else colors.onSurfaceVariant,
+                        rtl = rtl,
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(horizontal = 14.dp).size(20.dp),
+                    )
+                    if (progress == 0f) Text(
+                        hint, Modifier.align(Alignment.Center).padding(horizontal = 54.dp, vertical = 8.dp)
+                            .clearAndSetSemantics {},
+                        color = if (enabled) punchColors.handle else colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                    )
 
-                Surface(
-                    modifier = Modifier.align(Alignment.CenterStart).offset(x = width * dragOffset).size(handle),
-                    shape = RoundedCornerShape(19.dp),
-                    color = when {
-                        !enabled -> colors.surface
-                        ready -> punchColors.readyHandle
-                        else -> punchColors.handle
-                    },
-                    contentColor = when {
-                        !enabled -> colors.onSurfaceVariant
-                        else -> punchColors.onHandle
-                    },
-                ) {
-                    val tint = LocalContentColor.current
-                    Box(contentAlignment = Alignment.Center) {
-                        PunchDirectionIcon(tint, rtl, kind, Modifier.size(24.dp))
+                    Surface(
+                        modifier = Modifier.align(Alignment.CenterStart).offset(x = width * dragOffset).size(handle),
+                        shape = RoundedCornerShape(19.dp),
+                        color = when {
+                            !enabled -> colors.surface
+                            ready -> punchColors.readyHandle
+                            else -> punchColors.handle
+                        },
+                        contentColor = when {
+                            !enabled -> colors.onSurfaceVariant
+                            else -> punchColors.onHandle
+                        },
+                    ) {
+                        val tint = LocalContentColor.current
+                        Box(contentAlignment = Alignment.Center) {
+                            PunchDirectionIcon(tint, rtl, kind, Modifier.size(24.dp))
+                        }
                     }
                 }
             }
         }
-        if (enabled) TextButton(onClick = onAccessiblePunch, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+        if (progress > 0f) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clearAndSetSemantics {},
+                contentAlignment = Alignment.Center) {
+                Text(hint, style = MaterialTheme.typography.labelMedium, color = punchColors.handle,
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            }
+        } else if (enabled) TextButton(onClick = onAccessiblePunch, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text("$label with confirmation")
         }
     }
