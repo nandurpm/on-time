@@ -9,7 +9,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import dev.ontime.cloud.Cloud
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -54,8 +53,6 @@ fun Dashboard(
 ) {
     val clockFormat = clockFormatFor(activity)
     fun displayTime(epoch: Long?, workZone: ZoneId) = formatPunchTime(epoch, workZone, clockFormat)
-    val cloud by remember(activity) { Cloud.status(activity) }.collectAsState(initial = "Local storage")
-    val pending by store.pendingCount.collectAsState(initial = 0)
     val profile by store.profile.collectAsState(initial = Profile())
     val days by store.days.collectAsState(initial = emptyList())
     val leaves by store.leave.collectAsState(initial = emptyList())
@@ -326,30 +323,6 @@ fun Dashboard(
                     }
                 }
             }
-        }
-        val reminders = listOf(Reminder.FIRST, Reminder.URGENT).filter {
-            prefs.prefs.getBoolean("enabled_$it", it.defaultEnabled)
-        }
-        var detailsExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-        Section("Verification and reminders") {
-            TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
-                Text(if (detailsExpanded) "Hide details" else "Show details")
-            }
-            if (detailsExpanded) {
-                Detail("Biometrics", if (prefs.biometric) "Enabled" else "Off")
-                val location = if (complete) day?.outLocation else day?.inLocation
-                Detail("Location", if (location != null) "Captured" else if (prefs.gps) "Optional · no fix" else "Off")
-                if (!off && !recordedIn) {
-                    reminders.forEach { reminder ->
-                        val time = prefs.prefs.getString("time_$reminder", reminder.defaultTime) ?: reminder.defaultTime
-                        Detail(reminder.label, LocalTime.parse(time).format(clockFormat))
-                    }
-                }
-            }
-        }
-        Section("Cloud sync") {
-            Text(cloud, color = Muted)
-            if (pending > 0) Detail("Pending changes", pending.toString())
         }
     }
 }
