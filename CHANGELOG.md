@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.0.3
+
+- Harden encrypted backup retention with persisted folder read/write access, document-ID-based pruning, and filename timestamp fallback when providers omit modification times.
+- Report retention cleanup failures without marking a successfully written backup as failed; add JVM regression coverage for duplicate names and failed deletion.
+
 ## 5.0.2
 
 - Keep Home punch recording swipe-only; route the accessible fallback through explicit confirmation and add Compose regression coverage for that flow and switch semantics.
