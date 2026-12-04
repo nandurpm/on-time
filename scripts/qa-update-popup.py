@@ -59,12 +59,24 @@ def check_release():
     else:
         raise RuntimeError('v4.0.1 publication did not complete during this test')
 
-    run('shell', 'wm', 'size', '1080x2400')
-    run('shell', 'wm', 'density', '420')
     run('shell', 'input', 'keyevent', '224')
     run('shell', 'wm', 'dismiss-keyguard')
     run('shell', 'am', 'start', '-W', '-n', 'dev.ontime/.ui.MainActivity')
-    click('Use on this device')
+    width, height = map(int, re.findall(r'(\d+)x(\d+)', run('shell', 'wm', 'size').decode())[-1])
+    for attempt in range(7):
+        entry = node('Use on this device', attempts=2)
+        if entry:
+            run('shell', 'input', 'tap', str(entry[0]), str(entry[1]))
+            time.sleep(4)
+            break
+        if node('Home', attempts=1):
+            break
+        run('shell', 'input', 'swipe', str(width // 2), str(height * 4 // 5),
+            str(width // 2), str(height // 3), '400')
+        time.sleep(2)
+    else:
+        screenshot('ON-TIME-v3.1.0-Startup-Diagnostics')
+        raise RuntimeError('Could not reach the v3.1.0 dashboard')
     if not node('ON TIME update available'):
         raise RuntimeError('v3.1.0 did not show the v4.0.1 update popup')
     if not node('Version 4.0.1 is ready to download.', attempts=3):
