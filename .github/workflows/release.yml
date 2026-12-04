@@ -16,6 +16,7 @@ on:
         default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
@@ -76,6 +77,22 @@ jobs:
             echo "tag=$tag"
             echo "version_code=$version_code"
           } >> "$GITHUB_OUTPUT"
+      - name: Require Android verification for the published revision
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..60}; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?head_sha=$GITHUB_SHA&per_page=30")
+            outcome=$(jq -r '[.workflow_runs[] | select(.event != "pull_request")] | first | .conclusion // empty' <<< "$runs")
+            if [[ "$outcome" == success ]]; then exit 0; fi
+            if [[ -n "$outcome" ]]; then
+              echo "::error::Android verification finished with $outcome"; exit 1
+            fi
+            sleep 15
+          done
+          echo '::error::Required Android verification did not complete'; exit 1
       - name: Check production cloud configuration
         run: |
           for key in SUPABASE_URL SUPABASE_ANON_KEY; do
@@ -176,6 +193,34 @@ jobs:
               echo '::error::APK version code is not newer than the previous release'; exit 1;
             }
           echo "Previous and new APK signing certificates match. Version code: $old_code → $new_code."
+      - name: Write updater metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MINIMUM_SUPPORTED_VERSION: ${{ vars.MINIMUM_SUPPORTED_VERSION }}
+          FORCE_UPDATE: ${{ vars.FORCE_UPDATE }}
+        run: |
+          set -euo pipefail
+          min_version="${MINIMUM_SUPPORTED_VERSION:-0.1.0}"
+          if ! [[ "$min_version" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+            echo '::error::Minimum version must use MAJOR.MINOR.PATCH'; exit 1
+          fi
+          min_code=1
+          if [[ -n "$MINIMUM_SUPPORTED_VERSION" ]]; then
+            min_code=$(( 100000 + BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
+          fi
+          (( min_code <= EXPECTED_VERSION_CODE )) || exit 1
+          force="${FORCE_UPDATE:-false}"
+          [[ "$force" == true || "$force" == false ]] || exit 1
+          notes=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f "tag_name=$RELEASE_TAG" -f "target_commitish=$GITHUB_SHA" --jq '.body')
+          printf '%s\n' "$notes" > release-notes.md
+          jq -n --arg version "${RELEASE_TAG#v}" --argjson code "$EXPECTED_VERSION_CODE" \
+            --arg min "$min_version" --argjson minCode "$min_code" --argjson force "$force" \
+            --arg notes "$notes" --arg apk "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/ON-TIME.apk" \
+            --arg sha "$(cut -d' ' -f1 ON-TIME.apk.sha256)" --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{latestVersion:$version, latestVersionCode:$code, minimumSupportedVersion:$min,
+              minimumSupportedVersionCode:$minCode, forceUpdate:$force, releaseNotes:$notes,
+              apkUrl:$apk, sha256:$sha, publishedAt:$publishedAt}' > update.json
       - name: Keep signed candidate as workflow artifact
         if: github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -184,6 +229,7 @@ jobs:
           path: |
             ON-TIME.apk
             ON-TIME.apk.sha256
+            update.json
           if-no-files-found: error
       - name: Publish signed APK and checksum
         if: github.event_name == 'push' || inputs.publish
@@ -214,4 +260,4 @@ jobs:
               exit 1
             fi
           fi
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ON-TIME.apk ON-TIME.apk.sha256 --verify-tag --generate-notes
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ON-TIME.apk ON-TIME.apk.sha256 update.json --verify-tag --notes-file release-notes.md

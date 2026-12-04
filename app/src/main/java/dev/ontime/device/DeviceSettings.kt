@@ -42,7 +42,7 @@ private fun Toggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-fun DeviceSettings() {
+fun DeviceSettings(section: String) {
     val context = LocalContext.current
     val prefs = remember { DevicePrefs(context) }
     var biometric by remember { mutableStateOf(prefs.biometric) }
@@ -54,6 +54,7 @@ fun DeviceSettings() {
     }
     var alarmStatus by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (section == "biometrics") {
         DeviceSettingHeading("Punch verification", "Choose how punches are verified on this phone.")
         Toggle("Verify with phone biometrics", biometric) {
             biometric = it
@@ -63,6 +64,8 @@ fun DeviceSettings() {
             manual = it
             prefs.prefs.edit().putBoolean("manual", it).apply()
         }
+        }
+        if (section == "location") {
         Toggle("Save location with each punch", gps) {
             if (it) location.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
             else {
@@ -72,7 +75,8 @@ fun DeviceSettings() {
         }
         Text("Captured coordinates are included in backups and synced to your cloud account when connected.",
             style = MaterialTheme.typography.bodySmall, color = Muted)
-        HorizontalDivider()
+        }
+        if (section == "reminders") {
         DeviceSettingHeading("Offline reminders", "Set the alerts you want, even without a connection.")
         ReminderHealthNotice(showHealthy = true)
         if (Build.VERSION.SDK_INT >= 31) {
@@ -133,8 +137,8 @@ fun DeviceSettings() {
                 Text("Adjusted earlier to stay ahead of your current shift.", style = MaterialTheme.typography.bodySmall)
             }
         }
-        HorizontalDivider()
-        UpdateControl()
+        }
+        if (section == "updates") UpdateControl()
     }
 }
 
@@ -302,7 +306,7 @@ private fun UpdateControl(automaticActivity: FragmentActivity? = null, updateReq
             }
             if (tapped) displayedRequest = handledRequest
         }
-        val next = release
+        val next = release?.takeUnless { it.mandatory }
         if (next != null && popupTag == next.tag && checkOnResume) {
             val close = {
                 alertPrefs.edit().putString(UpdateAlerts.POPUP_DISMISSED_TAG, next.tag).apply()

@@ -9,7 +9,7 @@ Use JDK 17 with Android SDK Platform 35 and Build Tools 35.0.0. Run these comman
 ./gradlew connectedDebugAndroidTest
 ```
 
-The debug APK uses package ID `dev.ontime`, version `0.1.0` and minimum Android 8.0. It uses an Android debug certificate. A release signed with the production identity requires a separate installation if the debug build is already installed. Export a backup before removing the debug build.
+The debug APK uses package ID `dev.ontime`, version `4.0.1` and minimum Android 8.0. It uses an Android debug certificate. A release signed with the production identity requires a separate installation if the debug build is already installed. Export a backup before removing the debug build.
 
 ## Specification review
 
@@ -41,3 +41,9 @@ On a test phone or emulator, install the prior signed APK and create a sample lo
 - Start on the previous signed release, save a disposable attendance record, then use the in-app update to install the new version and reopen History.
 - On an Android 13+ phone, test notifications allowed and blocked, the **Attendance reminders** and **Urgent reminders** channels, exact-alarm permission, battery saver, airplane mode and reboot. A delayed morning alert may be promoted to one late reminder within 60 minutes of shift start when no punch exists.
 - On a small screen with large text, verify the swipe track stays usable. Confirm a tap or partly completed swipe does not save a punch. With TalkBack, try the custom action and its confirmation. Check the Half Day / Second Shift choice after 10:30 and before 12:30, an 11:40 arrival with 17:00 and 19:55 departures, and the calculated second-shift reminder. Confirm the Home header reflects saved name/company and History explains a half-day. Repeat with operating-system dark mode and verify Settings, History and Reports.
+
+## Update policy in 4.0.1
+
+The release workflow includes `update.json` alongside the signed APK and the legacy SHA-256 asset. Minor and patch releases are optional unless the release environment sets `FORCE_UPDATE` or raises `MINIMUM_SUPPORTED_VERSION`. A release under a higher major version normally requires an update. The app verifies the APK against the published checksum, its installed package and signing certificate, its Android compatibility, and its increasing version code before storing a required update locally. The fallback opens the exact verified release page. If a check fails before verification, attendance remains available.
+
+On a disposable installation, verify an optional patch release and a signed higher-major release from a controlled feed. Test restart, Android Back, cancellation of installation, removal of the downloaded APK followed by an offline retry, and recovery after reconnect. Test incorrect checksums, lower version codes and mismatching package signatures before exercising the installer. Use a test account or local records to check whether pending writes and backup contents survive upgrade. Keep any test feed and APKs separate from the production release.

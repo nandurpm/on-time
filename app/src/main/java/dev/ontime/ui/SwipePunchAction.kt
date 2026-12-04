@@ -2,6 +2,9 @@ package dev.ontime.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,6 +80,7 @@ internal fun SwipePunchAction(
     val shape = RoundedCornerShape(24.dp)
     val colors = MaterialTheme.colorScheme
     val punchColors = punchSwipeColors(kind, dark = colors.surface.luminance() < .5f)
+    val settled by animateFloatAsState(progress, label = "Punch handle")
     val ready = punchSwipeComplete(progress)
     val action = label.lowercase(Locale.ENGLISH)
     val hint = when {
@@ -84,7 +88,7 @@ internal fun SwipePunchAction(
         ready -> "Release to $action"
         progress > 0f -> "${(progress * 100).roundToInt()}% · Keep swiping"
         rtl -> "Swipe left to $action"
-        else -> "Swipe right to $action"
+        else -> "Swipe to $action"
     }
 
     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
@@ -126,7 +130,7 @@ internal fun SwipePunchAction(
                 val width = (maxWidth - handle).coerceAtLeast(0.dp)
                 if (progress > 0f) {
                     Box(Modifier.align(Alignment.CenterStart)
-                        .width(handle + width * progress).height(handle)
+                        .width(handle + width * settled).height(handle)
                         .background(punchColors.handle.copy(alpha = .16f), shape))
                 }
                 SwipeArrow(
@@ -134,9 +138,15 @@ internal fun SwipePunchAction(
                     rtl = rtl,
                     modifier = Modifier.align(Alignment.CenterEnd).padding(horizontal = 14.dp).size(20.dp),
                 )
-                // Direct drag offset; no interpolation or repeating animation.
+                if (progress < .55f) Text(
+                    hint, Modifier.align(Alignment.Center).padding(horizontal = 54.dp, vertical = 8.dp)
+                        .clearAndSetSemantics {},
+                    color = if (enabled) punchColors.handle else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                )
+
                 Surface(
-                    modifier = Modifier.align(Alignment.CenterStart).offset(x = width * progress).size(handle),
+                    modifier = Modifier.align(Alignment.CenterStart).offset(x = width * settled).size(handle),
                     shape = RoundedCornerShape(19.dp),
                     color = when {
                         !enabled -> colors.surface
@@ -155,13 +165,9 @@ internal fun SwipePunchAction(
                 }
             }
         }
-        Text(
-            hint,
-            modifier = Modifier.padding(horizontal = 4.dp).clearAndSetSemantics {},
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (ready) FontWeight.Bold else FontWeight.Normal,
-            color = if (ready) punchColors.handle else colors.onSurfaceVariant,
-        )
+        if (enabled) TextButton(onClick = onAccessiblePunch, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text("Confirm $label with a tap")
+        }
     }
 }
 

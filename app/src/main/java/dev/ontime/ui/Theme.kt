@@ -1,6 +1,9 @@
 package dev.ontime.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -15,13 +18,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import android.os.Build
 import androidx.compose.ui.res.painterResource
@@ -48,40 +48,37 @@ internal data class OnTimePalette(
     val purple: Color,
     val rose: Color,
     val mint: Color,
-    val skyline: Color,
     val dark: Boolean,
 )
 
 internal val LightPalette = OnTimePalette(
-    ink = Color(0xFF101F41),
-    blue = Color(0xFF075CCF),
+    ink = Color(0xFF14213D),
+    blue = Color(0xFF2563EB),
     muted = Color(0xFF42586E),
-    paper = Color(0xFFF0F6FD),
+    paper = Color(0xFFF4F6FA),
     surface = Color.White,
     blueWash = Color(0xFFE4F0FF),
     line = Color(0xFFD5E4F4),
     green = Color(0xFF126E43),
     orange = Color(0xFF92520A),
-    purple = Color(0xFF6A46BA),
-    rose = Color(0xFFA83258),
+    purple = Color(0xFF7C3AED),
+    rose = Color(0xFFB91C1C),
     mint = Color(0xFFE4F6EE),
-    skyline = Color(0xFFD8EBFF),
     dark = false,
 )
 internal val DarkPalette = OnTimePalette(
     ink = Color(0xFFE8F0FA),
     blue = Color(0xFF8FC4FF),
     muted = Color(0xFFAFC3D8),
-    paper = Color(0xFF0C1522),
-    surface = Color(0xFF142237),
+    paper = Color(0xFF0B1120),
+    surface = Color(0xFF172235),
     blueWash = Color(0xFF203856),
     line = Color(0xFF607996),
     green = Color(0xFF7DDEA9),
     orange = Color(0xFFF5C47B),
     purple = Color(0xFFC7B6FF),
-    rose = Color(0xFFFFAAC1),
+    rose = Color(0xFFFFABAD),
     mint = Color(0xFF193D32),
-    skyline = Color(0xFF1A3454),
     dark = true,
 )
 
@@ -99,8 +96,13 @@ val Rose: Color @Composable get() = LocalOnTimePalette.current.rose
 val Mint: Color @Composable get() = LocalOnTimePalette.current.mint
 
 @Composable
-fun OnTimeTheme(dynamicColors: Boolean = false, content: @Composable () -> Unit) {
-    val palette = if (isSystemInDarkTheme()) DarkPalette else LightPalette
+fun OnTimeTheme(dynamicColors: Boolean = false, appearance: String? = null, content: @Composable () -> Unit) {
+    val dark = when (appearance) {
+        "Light" -> false
+        "Dark" -> true
+        else -> isSystemInDarkTheme()
+    }
+    val palette = if (dark) DarkPalette else LightPalette
     val scheme = if (palette.dark) {
         darkColorScheme(
             primary = palette.blue,
@@ -152,7 +154,6 @@ fun OnTimeTheme(dynamicColors: Boolean = false, content: @Composable () -> Unit)
         surface = active.surface,
         blueWash = active.primaryContainer,
         line = active.outlineVariant,
-        skyline = active.surfaceVariant,
     )
     CompositionLocalProvider(LocalOnTimePalette provides activePalette) {
         MaterialTheme(colorScheme = active, content = content)
@@ -163,13 +164,13 @@ fun OnTimeTheme(dynamicColors: Boolean = false, content: @Composable () -> Unit)
 fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, border = BorderStroke(1.dp, Line),
+        color = MaterialTheme.colorScheme.surface, shadowElevation = 0.dp, border = BorderStroke(1.dp, Line),
     ) {
         Column(
             Modifier.fillMaxWidth().padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(title, modifier = Modifier.semantics { heading() },
+            if (title.isNotBlank()) Text(title, modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium, color = Ink, fontWeight = FontWeight.Bold)
             content()
         }
@@ -214,70 +215,48 @@ fun human(value: String) = value.lowercase().replace('_', ' ').replaceFirstChar 
 fun duration(minutes: Int) = "${minutes / 60}h ${minutes % 60}m"
 
 @Composable
-internal fun BrandHeader() {
+internal fun BrandHeader(action: @Composable RowScope.() -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(painterResource(R.drawable.ic_ontime), contentDescription = null, modifier = Modifier.size(34.dp))
-        Text("ON TIME", style = MaterialTheme.typography.titleLarge, color = Ink, fontWeight = FontWeight.ExtraBold)
+        Text("ON TIME", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = Ink, fontWeight = FontWeight.Bold)
+        action()
     }
 }
 
 @Composable
-internal fun SkylineHeader(
-    title: String,
-    subtitle: String,
-    detail: String? = null,
-    eyebrow: String? = null,
-    person: String = "",
-    company: String = "",
-) {
-    val palette = LocalOnTimePalette.current
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(listOf(palette.surface, palette.skyline))),
-    ) {
-        val showSkyline = maxWidth >= 300.dp && LocalDensity.current.fontScale < 1.35f
-        if (showSkyline) Canvas(Modifier.align(Alignment.BottomEnd).size(126.dp, 102.dp)) {
-            val w = size.width
-            val h = size.height
-            drawCircle(if (palette.dark) Color(0xFF6B819B) else Color(0xFFFFE6B2), h * .22f, Offset(w * .60f, h * .43f))
-            drawOval(if (palette.dark) Color(0xFF234666) else Color(0xFFD0E7FF), Offset(0f, h * .69f), Size(w, h * .38f))
-            listOf(.43f, .76f, .53f).forEachIndexed { i, height ->
-                val x = w * (.24f + i * .23f)
-                val top = h * (1 - height)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        if (palette.dark) listOf(Color(0xFF466B9A), Color(0xFF27415F))
-                        else listOf(Color(0xFF78B7FF), Color(0xFF246CDC)), top, h,
-                    ),
-                    topLeft = Offset(x, top), size = Size(w * .20f, h - top),
-                    cornerRadius = CornerRadius(4.dp.toPx()),
-                )
-                repeat(3) { floor ->
-                    drawRoundRect(
-                        (if (palette.dark) Color(0xFF91ABC8) else Color(0xFFDFF2FF)), Offset(x + w * .071f, top + h * (.09f + floor * .1f)),
-                        Size(w * .049f, h * .047f), CornerRadius(1.dp.toPx()),
-                    )
-                }
+internal fun ScreenHeading(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.headlineMedium, color = Ink, fontWeight = FontWeight.Bold)
+        Text(subtitle, color = Muted, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+internal fun PeriodControl(label: String, previous: () -> Unit, next: () -> Unit, nextEnabled: Boolean = true) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = previous) {
+                Icon(Icons.Outlined.KeyboardArrowLeft, "Previous period")
+            }
+            Text(label, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = next, enabled = nextEnabled) {
+                Icon(Icons.Outlined.KeyboardArrowRight, "Next period")
             }
         }
-        Column(
-            Modifier.fillMaxWidth(if (showSkyline) .72f else 1f).padding(17.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            if (eyebrow != null) StatusPill(eyebrow, Blue)
-            if (person.isNotBlank()) Text(person.trim(), color = Ink,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (company.isNotBlank()) Text(company.trim(), color = Muted,
-                style = MaterialTheme.typography.bodyMedium)
-            if (detail != null) Text(detail, color = Muted, style = MaterialTheme.typography.labelLarge)
-            Text(title, modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineMedium, color = Ink, fontWeight = FontWeight.ExtraBold)
-            Text(subtitle, color = Muted, style = MaterialTheme.typography.bodyMedium)
-        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TwoChoices(first: String, second: String, firstSelected: Boolean, choose: (Boolean) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        SegmentedButton(firstSelected, { choose(true) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text(first) }
+        SegmentedButton(!firstSelected, { choose(false) }, SegmentedButtonDefaults.itemShape(1, 2)) { Text(second) }
     }
 }
 
