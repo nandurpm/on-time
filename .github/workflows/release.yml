@@ -247,8 +247,7 @@ jobs:
               echo '::error::APK version code is not newer than the previous release'; exit 1;
             }
           echo "Previous and new APK signing certificates match. Version code: $old_code → $new_code."
-      - name: Keep signed candidate as workflow artifact
-        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+      - name: Transfer signed release assets
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ON-TIME-signed-candidate
@@ -257,13 +256,71 @@ jobs:
             ON-TIME.apk.sha256
             update.json
             update.json.sig
+            release-notes.md
           if-no-files-found: error
-      - name: Publish signed APK and checksum
-        if: github.event_name == 'push' || inputs.publish
+
+  verify-upgrade:
+    needs: sign
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download signed candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ON-TIME-signed-candidate
+      - name: Download previously published ON TIME APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets')
+          apk=$(jq -er '.[] | select(.name == "ON-TIME.apk") | .browser_download_url' <<< "$assets")
+          checksum=$(jq -er '.[] | select(.name == "ON-TIME.apk.sha256") | .browser_download_url' <<< "$assets")
+          [[ "$apk" == "https://github.com/$GITHUB_REPOSITORY/releases/download/"*"/ON-TIME.apk" ]]
+          [[ "$checksum" == "$apk.sha256" ]]
+          curl --fail --silent --show-error --location --max-time 90 --proto '=https' --proto-redir '=https' "$apk" -o previous.apk
+          curl --fail --silent --show-error --location --max-time 30 --proto '=https' --proto-redir '=https' "$checksum" -o previous.sha256
+          printf '%s  previous.apk\n' "$(cut -d' ' -f1 previous.sha256)" | sha256sum --check
+          sha256sum --check ON-TIME.apk.sha256
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install production upgrade on Android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 29
+          arch: x86_64
+          script: |
+            adb install previous.apk
+            adb shell am start -W -n dev.ontime/.ui.MainActivity
+            sleep 4
+            adb shell pidof dev.ontime
+            adb install -r ON-TIME.apk
+            adb shell am start -W -n dev.ontime/.ui.MainActivity
+            sleep 4
+            adb shell pidof dev.ontime
+            adb shell dumpsys package dev.ontime | grep -F "versionName=$(jq -r .latestVersion update.json)"
+
+  publish:
+    if: github.event_name == 'push' || inputs.publish
+    needs: [build, verify-upgrade]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - name: Download verified release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ON-TIME-signed-candidate
+      - name: Publish signed APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check ON-TIME.apk.sha256
           if [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
             if existing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha 2>"$RUNNER_TEMP/ontime-tag-error"); then
               if [[ "$existing" != "$GITHUB_SHA" ]]; then
@@ -288,3 +345,15 @@ jobs:
             fi
           fi
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ON-TIME.apk ON-TIME.apk.sha256 update.json update.json.sig --verify-tag --notes-file release-notes.md
+
+      - name: Verify the public download assets
+        run: |
+          set -euo pipefail
+          mkdir published
+          for asset in ON-TIME.apk ON-TIME.apk.sha256 update.json update.json.sig; do
+            curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+              --max-time 90 --proto '=https' --proto-redir '=https' \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$asset" -o "published/$asset"
+            cmp "$asset" "published/$asset"
+          done
+          (cd published && sha256sum --check ON-TIME.apk.sha256)
