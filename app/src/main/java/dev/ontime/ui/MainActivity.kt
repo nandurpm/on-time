@@ -8,7 +8,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.*
@@ -126,7 +126,7 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int, pu
                                 val icon = when (i) {
                                     0 -> Icons.Filled.Home
                                     1 -> Icons.Filled.DateRange
-                                    2 -> Icons.Filled.List
+                                    2 -> Icons.AutoMirrored.Filled.List
                                     else -> Icons.Filled.Person
                                 }
                                 Icon(icon, contentDescription = null)

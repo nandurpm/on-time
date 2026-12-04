@@ -454,7 +454,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     val previous = current?.let { Instant.ofEpochMilli(it).atZone(recordZone) }
                     val originalMinute = previous?.toLocalDateTime()?.withSecond(0)?.withNano(0)
                     onTimeSelected(
-                        if (originalMinute == time && current != null) current
+                        if (originalMinute == time) current
                         else time.toInstant(offsets.first()).toEpochMilli(),
                     )
                 }
