@@ -1,6 +1,7 @@
 package dev.ontime.ui
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -75,6 +76,20 @@ class MainActivity : FragmentActivity() {
         consumeShortcut(intent)
     }
 
+    @Suppress("DEPRECATION")
+    private fun applyWindowColors(background: Int, light: Boolean) {
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
+        val supportsLightNavigation = Build.VERSION.SDK_INT >= 27
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = background
+            window.navigationBarColor = if (supportsLightNavigation) background else DarkPalette.paper.toArgb()
+        }
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light && supportsLightNavigation
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         consumeShortcut(intent)
@@ -89,13 +104,7 @@ class MainActivity : FragmentActivity() {
             OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {
                 val background = Paper.toArgb()
                 val lightBars = Paper.luminance() > .5f
-                SideEffect {
-                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
-                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = lightBars
-                        isAppearanceLightNavigationBars = lightBars
-                    }
-                }
+                SideEffect { applyWindowColors(background, lightBars) }
                 App(this, store, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
             }
         }
