@@ -25,6 +25,7 @@ import dev.ontime.data.*
 import dev.ontime.device.AvailableUpdateNotice
 import dev.ontime.device.UpdateAlerts
 import dev.ontime.device.Reminders
+import dev.ontime.device.PunchTile
 import dev.ontime.reports.ReportsScreen
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -35,8 +36,13 @@ typealias RunAction = (String, suspend () -> Unit) -> Unit
 
 class MainActivity : FragmentActivity() {
     private var updateRequest by mutableIntStateOf(0)
+    private var punchRequest by mutableIntStateOf(0)
 
-    private fun consumeUpdateLink(intent: Intent?) {
+    private fun consumeShortcut(intent: Intent?) {
+        if (intent?.action == PunchTile.OPEN_PUNCH) {
+            intent.action = Intent.ACTION_MAIN
+            punchRequest++
+        }
         if (intent?.action == UpdateAlerts.OPEN_UPDATE) {
             intent.action = Intent.ACTION_MAIN
             updateRequest++
@@ -46,12 +52,12 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeUpdateLink(intent)
+        consumeShortcut(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        consumeUpdateLink(intent)
+        consumeShortcut(intent)
         UpdateAlerts.schedule(this)
         val store = Store.get(this)
         Reminders.schedule(this)
@@ -62,18 +68,21 @@ class MainActivity : FragmentActivity() {
             OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true") {
                 val background = Paper.toArgb()
                 SideEffect { window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background)) }
-                App(this, store, updateRequest)
+                App(this, store, updateRequest, punchRequest)
             }
         }
     }
 }
 
 @Composable
-private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
+private fun App(activity: FragmentActivity, store: Store, updateRequest: Int, punchRequest: Int) {
     val onboarding = remember { activity.getSharedPreferences("welcome", 0) }
     var welcomed by remember { mutableStateOf(onboarding.getBoolean("done", false)) }
     var page by rememberSaveable { mutableStateOf("Home") }
     var historyDate by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(punchRequest) {
+        if (punchRequest > 0) page = "Home"
+    }
     LaunchedEffect(store) {
         store.pendingCount.collect { count -> if (count > 0) Cloud.sync(activity) }
     }

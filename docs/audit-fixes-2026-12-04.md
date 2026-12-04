@@ -13,4 +13,6 @@ Attendance totals that depend on other days in a month are recalculated on each 
 
 For release verification, test the daily backup with the Android document providers the app supports. On two devices, confirm a rejected edit and a concurrent change leave unrelated uploads and downloads working. Use a disposable account to test deletion and relinking. Closing an overnight shift retains the punch-in work date and uses the actual elapsed duration for work time.
 
-Remaining design work includes a system punch widget or tile, broader ViewModel and Store refactoring, release minification with backup and sync compatibility tests, and notification delivery for future holiday packs. The holiday reminder in this change appears in Work calendar.
+Add **ON TIME Punch** in Android’s Quick Settings editor. It opens Home for the regular swipe and verification flow.
+
+Remaining design work includes broader ViewModel and Store refactoring, release minification with backup and sync compatibility tests, and notification delivery for future holiday packs. The holiday reminder in this change appears in Work calendar.

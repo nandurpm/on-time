@@ -188,7 +188,10 @@ fun ProfileScreen(
                                 val calendarToday = LocalDate.now(runCatching { ZoneId.of(settings["timezone"] ?: "Asia/Kolkata") }
                                     .getOrDefault(ZoneId.of("Asia/Kolkata")))
                                 val reviewYear = if (calendarToday.monthValue >= 10) calendarToday.year + 1 else calendarToday.year
-                                if (holidays.none { it.date.startsWith("$reviewYear-") }) {
+                                val knownDates = holidays.mapTo(mutableSetOf()) { it.date }
+                                val reviewPack = bundledHolidayPacks[reviewYear]
+                                if (reviewPack?.any { it.date !in knownDates } == true ||
+                                    (reviewPack == null && knownDates.none { it.startsWith("$reviewYear-") })) {
                                     Text("Review the $reviewYear work calendar. Import public holidays or add your company dates.",
                                         style = MaterialTheme.typography.bodyMedium, color = Orange)
                                 }

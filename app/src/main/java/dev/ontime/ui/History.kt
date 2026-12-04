@@ -143,8 +143,11 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         )
     }
     val halfDayWorked = rec?.status == "HALF_DAY"
-    val workdayForLeave = selected !in holidayMap && rec?.isHoliday != true &&
-        chosen.dayOfWeek.value.toString() in workdays
+    val selectedWorkdays = rec?.let {
+        JSONObject(it.rules).optString("workingDays", "1,2,3,4,5,6").split(",").map(String::trim)
+    } ?: workdays
+    val workdayForLeave = !(rec?.isHoliday ?: (selected in holidayMap)) &&
+        chosen.dayOfWeek.value.toString() in selectedWorkdays
     val canRecordLeave = workdayForLeave && recordedLeave.isEmpty() && (rec == null || halfDayWorked)
     val canApplyCompOff = remember(chosen, all, leaves, canRecordLeave, halfDayWorked) {
         halfDayWorked && canRecordLeave &&
@@ -430,8 +433,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         val context = LocalContext.current
         var arrival by remember(selected) { mutableStateOf(rec?.inAt) }
         var end by remember(selected) { mutableStateOf(rec?.outAt) }
-        val offDay = (rec?.isHoliday ?: (selected in holidayMap)) ||
-            chosen.dayOfWeek.value.toString() !in workdays
+        val offDay = !workdayForLeave
         var extraWork by remember(selected) { mutableStateOf(rec?.extraWork.orEmpty()) }
         var nextDay by remember(selected) { mutableStateOf(rec?.outAt?.let {
             Instant.ofEpochMilli(it).atZone(recordZone).toLocalDate() > chosen

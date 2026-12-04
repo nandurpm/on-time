@@ -294,8 +294,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val target=LocalDate.parse(date)
         require(type in setOf("CL","C-OFF","LOP") && halfDays in 1..2)
         val day=dao.day(date)
-        val workPolicy = policy(config(), target)
-        require(day?.isHoliday != true && dao.holiday(date)?.enabled != true && target.dayOfWeek in workPolicy.workingDays) {
+        val rules = day?.let { json.fromJson<Map<String, String>>(it.rules, settingsType) } ?: config()
+        val workPolicy = policy(rules, target)
+        val holiday = day?.isHoliday ?: (dao.holiday(date)?.enabled == true)
+        require(!holiday && target.dayOfWeek in workPolicy.workingDays) {
             "Leave can only be recorded on a scheduled workday."
         }
         require(day==null || (day.status=="HALF_DAY" && halfDays==1)) { "Leave overlaps recorded attendance." }
