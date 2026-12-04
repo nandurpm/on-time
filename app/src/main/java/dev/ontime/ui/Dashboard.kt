@@ -239,7 +239,12 @@ fun Dashboard(
                     color = if (blockedReason != null || (!off && recordedIn && !chosenShift && beforeShiftEnd && selectedPermission == 0)) Orange else Muted,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                SwipePunchAction(punchLabel, enabled, onAccessiblePunch = { accessiblePunch = isPunchIn }) {
+                SwipePunchAction(
+                    punchLabel,
+                    if (isPunchIn) PunchSwipeKind.IN else PunchSwipeKind.OUT,
+                    enabled,
+                    onAccessiblePunch = { accessiblePunch = isPunchIn },
+                ) {
                     punch(isPunchIn)
                 }
             }
@@ -251,7 +256,7 @@ fun Dashboard(
                 Text(entry.date, color = Muted)
                 val arrival = entry.inAt ?: 0L
                 if (now.toInstant().toEpochMilli() - arrival < Duration.ofHours(24).toMillis()) {
-                    SwipePunchAction("Punch Out for ${entry.date}", !busy && !verifying,
+                    SwipePunchAction("Punch Out for ${entry.date}", PunchSwipeKind.OUT, !busy && !verifying,
                         onAccessiblePunch = { openHistory(entry.date) }) { punch(false, prior = entry) }
                 }
                 TextButton(onClick = { openHistory(entry.date) }) { Text("Review in History") }

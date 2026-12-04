@@ -1,6 +1,9 @@
 # Changelog
 
-## 3.0.0
+## 3.1.0
+
+- Use green for Punch In and red for Punch Out in both themes. Labels and accessible confirmation remain available.
+- Build and test the unsigned APK on a separate runner before handing it to the signing job.
 
 - Encrypt new manual and daily backups with a portable passphrase. Older JSON backups can still be restored. Re-enable daily backups with a passphrase after upgrading.
 - Isolate release signing after the unsigned build and pin GitHub Actions.

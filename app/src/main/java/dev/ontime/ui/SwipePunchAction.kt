@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -36,9 +37,37 @@ internal fun advanceSwipeHandle(progress: Float, delta: Float, travelPx: Float, 
     return (progress + signedDistance / travelPx).coerceIn(0f, 1f)
 }
 
+internal enum class PunchSwipeKind { IN, OUT }
+
+internal data class PunchSwipeColors(
+    val track: Color,
+    val handle: Color,
+    val readyHandle: Color,
+    val onHandle: Color,
+)
+
+internal fun punchSwipeColors(kind: PunchSwipeKind, dark: Boolean): PunchSwipeColors = when (kind) {
+    PunchSwipeKind.IN -> if (dark) {
+        PunchSwipeColors(Color(0xFF193D2C), Color(0xFF7DDEA9), Color(0xFFA8F2C4), Color(0xFF0B2C1B))
+    } else {
+        PunchSwipeColors(Color(0xFFE2F5E9), Color(0xFF176539), Color(0xFF104D2A), Color.White)
+    }
+    PunchSwipeKind.OUT -> if (dark) {
+        PunchSwipeColors(Color(0xFF492327), Color(0xFFFF9B9F), Color(0xFFFFB8BA), Color(0xFF470D13))
+    } else {
+        PunchSwipeColors(Color(0xFFFFE8E8), Color(0xFFA7252E), Color(0xFF811C25), Color.White)
+    }
+}
+
 /** The visible action needs a drag; a screen-reader action opens a separate confirmation. */
 @Composable
-internal fun SwipePunchAction(label: String, enabled: Boolean, onAccessiblePunch: () -> Unit, onPunch: () -> Unit) {
+internal fun SwipePunchAction(
+    label: String,
+    kind: PunchSwipeKind,
+    enabled: Boolean,
+    onAccessiblePunch: () -> Unit,
+    onPunch: () -> Unit,
+) {
     val callback by rememberUpdatedState(onPunch)
     val haptic by rememberUpdatedState(LocalHapticFeedback.current)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -47,6 +76,7 @@ internal fun SwipePunchAction(label: String, enabled: Boolean, onAccessiblePunch
     val inset = 6.dp
     val shape = RoundedCornerShape(24.dp)
     val colors = MaterialTheme.colorScheme
+    val punchColors = punchSwipeColors(kind, dark = colors.surface.luminance() < .5f)
     val ready = punchSwipeComplete(progress)
     val action = label.lowercase(Locale.ENGLISH)
     val hint = when {
@@ -89,18 +119,18 @@ internal fun SwipePunchAction(label: String, enabled: Boolean, onAccessiblePunch
                     )
                 },
             shape = shape,
-            color = if (enabled) colors.primaryContainer else colors.surfaceVariant,
-            contentColor = colors.onPrimaryContainer,
+            color = if (enabled) punchColors.track else colors.surfaceVariant,
+            contentColor = colors.onSurfaceVariant,
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(inset)) {
                 val width = (maxWidth - handle).coerceAtLeast(0.dp)
                 if (progress > 0f) {
                     Box(Modifier.align(Alignment.CenterStart)
                         .width(handle + width * progress).height(handle)
-                        .background(colors.primary.copy(alpha = .16f), shape))
+                        .background(punchColors.handle.copy(alpha = .16f), shape))
                 }
                 SwipeArrow(
-                    tint = colors.onSurfaceVariant,
+                    tint = if (enabled) punchColors.handle else colors.onSurfaceVariant,
                     rtl = rtl,
                     modifier = Modifier.align(Alignment.CenterEnd).padding(horizontal = 14.dp).size(20.dp),
                 )
@@ -110,13 +140,12 @@ internal fun SwipePunchAction(label: String, enabled: Boolean, onAccessiblePunch
                     shape = RoundedCornerShape(19.dp),
                     color = when {
                         !enabled -> colors.surface
-                        ready -> colors.tertiary
-                        else -> colors.primary
+                        ready -> punchColors.readyHandle
+                        else -> punchColors.handle
                     },
                     contentColor = when {
                         !enabled -> colors.onSurfaceVariant
-                        ready -> colors.onTertiary
-                        else -> colors.onPrimary
+                        else -> punchColors.onHandle
                     },
                 ) {
                     val tint = LocalContentColor.current
@@ -131,7 +160,7 @@ internal fun SwipePunchAction(label: String, enabled: Boolean, onAccessiblePunch
             modifier = Modifier.padding(horizontal = 4.dp).clearAndSetSemantics {},
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (ready) FontWeight.Bold else FontWeight.Normal,
-            color = if (ready) colors.primary else colors.onSurfaceVariant,
+            color = if (ready) punchColors.handle else colors.onSurfaceVariant,
         )
     }
 }
