@@ -88,8 +88,6 @@ class MainActivity : FragmentActivity() {
             val settings by store.settings.collectAsState(initial = emptyMap())
             OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {
                 val background = Paper.toArgb()
-                SideEffect { window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background)) }
-                App(this, store, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
                 val lightBars = Paper.luminance() > .5f
                 SideEffect {
                     window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
@@ -98,7 +96,7 @@ class MainActivity : FragmentActivity() {
                         isAppearanceLightNavigationBars = lightBars
                     }
                 }
-                App(this, store, settings, updateRequest, punchRequest)
+                App(this, store, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
             }
         }
     }
@@ -138,7 +136,6 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
             }
         }
     }
-    DailyNotice(activity, noticeForeground, noticeOpen, welcomed && page == "Home" && !active)
     val updatePrefs = remember(activity) { Updater.preferences(activity) }
     var required by remember(activity) { mutableStateOf(Updater.required(activity)) }
     DisposableEffect(updatePrefs) {
@@ -155,6 +152,7 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
         }
         return
     }
+    DailyNotice(activity, noticeForeground, noticeOpen, welcomed && page == "Home" && !active)
     BackHandler(enabled = welcomed && page != "Home") { page = "Home" }
     val tabState = rememberSaveableStateHolder()
     val pages = listOf("Home", "History", "Reports", "Profile")
