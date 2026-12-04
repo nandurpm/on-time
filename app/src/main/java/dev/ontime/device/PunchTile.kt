@@ -8,7 +8,6 @@ import dev.ontime.ui.MainActivity
 
 /** Opens the normal swipe and biometric flow without modifying attendance from System UI. */
 class PunchTile : TileService() {
-    @Suppress("DEPRECATION")
     override fun onClick() {
         super.onClick()
         unlockAndRun {
@@ -17,10 +16,15 @@ class PunchTile : TileService() {
             if (Build.VERSION.SDK_INT >= 34) {
                 startActivityAndCollapse(PendingIntent.getActivity(this, 0, home, PendingIntent.FLAG_IMMUTABLE))
             } else {
-                startActivityAndCollapse(home)
+                openOnOlderAndroid(home)
             }
         }
     }
+
+    // The PendingIntent overload was added in API 34.
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun openOnOlderAndroid(intent: Intent) = startActivityAndCollapse(intent)
 
     internal companion object {
         const val OPEN_PUNCH = "dev.ontime.action.OPEN_PUNCH"
