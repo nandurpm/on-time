@@ -341,6 +341,8 @@ fun ProfileScreen(
                                 val email = Cloud.email(activity)
                                 Text(email ?: "Local profile", color = Ink)
                                 Text(cloudState, color = Muted)
+                                val pending by store.pendingCount.collectAsState(initial = 0)
+                                if (pending > 0) Detail("Pending changes", pending.toString())
                                 Cloud.lastSynced(activity).takeIf { it > 0 }?.let {
                                     Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}", color = Muted)
                                 }
