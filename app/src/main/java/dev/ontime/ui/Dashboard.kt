@@ -2,9 +2,15 @@ package dev.ontime.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -17,6 +23,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -38,6 +46,12 @@ internal fun clockFormatFor(context: android.content.Context): DateTimeFormatter
 
 internal fun formatPunchTime(epoch: Long?, zone: ZoneId, clockFormat: DateTimeFormatter): String =
     epoch?.let { Instant.ofEpochMilli(it).atZone(zone).format(clockFormat) } ?: "—"
+
+private data class HomeAnnouncement(
+    val title: String,
+    val message: String,
+    val color: androidx.compose.ui.graphics.Color,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -112,6 +126,24 @@ fun Dashboard(
     val cl = (settings["annualCL"]?.toDoubleOrNull() ?: 15.0) - clUsed
     val workMinutes = if (complete) day!!.workedMinutes
         else day?.inAt?.let { ((now.toInstant().toEpochMilli() - it) / 60000).toInt().coerceAtLeast(0) } ?: 0
+    val announcement = when {
+        recordedIn && !complete -> HomeAnnouncement(
+            title = "Punch-out reminder",
+            message = "Remember to punch out before leaving.",
+            color = Orange,
+        )
+        holiday != null -> HomeAnnouncement(
+            title = "Holiday",
+            message = holiday.name,
+            color = Green,
+        )
+        punchInBlockedReason != null && !recordedIn -> HomeAnnouncement(
+            title = "Punch-in unavailable",
+            message = punchInBlockedReason,
+            color = Orange,
+        )
+        else -> null
+    }
 
     fun punch(isIn: Boolean, shift: PunchShift = PunchShift.REGULAR, prior: Day? = null) {
         if (busy || verifying || (if (isIn) recordedIn else prior == null && (!recordedIn || complete))) return
@@ -323,6 +355,167 @@ fun Dashboard(
                     }
                 }
             }
+        }
+        announcement?.let { HomeAnnouncementCard(it) }
+        HomeQuickActions(
+            today = today,
+            recordedIn = recordedIn,
+            complete = complete,
+            openHistory = openHistory,
+            openProfile = openProfile,
+            onPunch = { punch(!recordedIn) },
+        )
+    }
+}
+
+@Composable
+private fun HomeAnnouncementCard(announcement: HomeAnnouncement) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = announcement.color.copy(alpha = 0.10f),
+        ),
+        border = BorderStroke(1.dp, announcement.color.copy(alpha = 0.25f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .size(10.dp)
+                    .background(announcement.color, RoundedCornerShape(50)),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    announcement.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    announcement.message,
+                    color = Muted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickActions(
+    today: LocalDate,
+    recordedIn: Boolean,
+    complete: Boolean,
+    openHistory: (String) -> Unit,
+    openProfile: () -> Unit,
+    onPunch: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            "Quick actions",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            HomeQuickAction(
+                label = "History",
+                icon = Icons.Outlined.DateRange,
+                tint = Blue,
+                onClick = { openHistory(today.toString()) },
+                modifier = Modifier.weight(1f),
+                contentDescription = "Open today's attendance history",
+            )
+            HomeQuickAction(
+                label = "Profile",
+                icon = Icons.Outlined.Person,
+                tint = Purple,
+                onClick = openProfile,
+                modifier = Modifier.weight(1f),
+                contentDescription = "Open profile",
+            )
+        }
+        if (!complete) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HomeQuickAction(
+                    label = if (recordedIn) "Punch out" else "Punch in",
+                    icon = if (recordedIn) Icons.Outlined.ArrowForward else Icons.Outlined.ArrowBack,
+                    tint = if (recordedIn) PunchOutRed else Green,
+                    onClick = onPunch,
+                    modifier = Modifier.weight(1f),
+                    contentDescription = if (recordedIn) "Punch out now" else "Punch in now",
+                    emphasized = recordedIn,
+                )
+                HomeQuickAction(
+                    label = "Attendance",
+                    icon = Icons.Outlined.DateRange,
+                    tint = Orange,
+                    onClick = { openHistory(today.toString()) },
+                    modifier = Modifier.weight(1f),
+                    contentDescription = "Open attendance details",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickAction(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false,
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 92.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (emphasized) {
+                tint.copy(alpha = 0.14f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
+        border = BorderStroke(
+            1.dp,
+            tint.copy(alpha = if (emphasized) 0.45f else 0.22f),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(tint.copy(alpha = 0.13f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.height(7.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium,
+                color = if (emphasized) tint else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
         }
     }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.0.1
+
+- Added dynamic Home announcements for punch-out reminders, holidays, and punch-in availability.
+- Replaced Home quick-action text buttons with compact accessible icon cards for History, Profile, Punch In/Out, and Attendance.
+
 ## 5.0.0
 
 - Added a one-time first-launch welcome introduction using the supplied 4:5 ON TIME branding asset, with an accessible native Get started action outside the image.

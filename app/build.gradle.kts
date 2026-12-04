@@ -20,8 +20,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
         // CI injects the exact release values; these defaults keep local builds aligned with v5.
-        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: 5100000
-        versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "5.0.0"
+        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: 5100001
+        versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "5.0.1"
         for (key in listOf("SUPABASE_URL", "SUPABASE_ANON_KEY")) {
             val value = providers.environmentVariable(key).orNull?.takeIf { it.isNotBlank() } ?: providers.gradleProperty(key).orNull ?: cloud.getProperty(key, "")
             require(value.none { it == '"' || it == '\\' || it.isWhitespace() })
