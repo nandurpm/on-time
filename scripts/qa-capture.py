@@ -49,6 +49,12 @@ def screenshot(name):
     (out / (name + '.png')).write_bytes(run('exec-out', 'screencap', '-p'))
 
 def capture():
+    run('shell', 'wm', 'size', '1080x2400')
+    run('shell', 'wm', 'density', '420')
+    try:
+        run('shell', 'cmd', 'alarm', 'set-timezone', 'Asia/Kolkata')
+    except subprocess.CalledProcessError:
+        pass
     run('shell', 'input', 'keyevent', '224')
     run('shell', 'wm', 'dismiss-keyguard')
     run('shell', 'am', 'start', '-W', '-n', 'dev.ontime/.ui.MainActivity')
@@ -76,8 +82,15 @@ def capture():
     screenshot('ON-TIME-Reports')
     click('Profile')
     screenshot('ON-TIME-Profile')
-    run('shell', 'cmd', 'uimode', 'night', 'yes')
-    time.sleep(4)
+    for attempt in range(7):
+        appearance = node('Appearance', attempts=1)
+        if appearance:
+            run('shell', 'input', 'tap', str(appearance[0]), str(appearance[1]))
+            break
+        run('shell', 'input', 'swipe', '540', '1700', '540', '1150', '400')
+    else:
+        raise RuntimeError('Appearance settings unavailable')
+    click('Dark')
     click('Home')
     screenshot('ON-TIME-Home-Dark')
     run('shell', 'wm', 'size', '720x1280')
@@ -88,7 +101,8 @@ def capture():
     run('shell', 'wm', 'size', 'reset')
     run('shell', 'wm', 'density', 'reset')
     run('shell', 'settings', 'put', 'system', 'font_scale', '1.0')
-    run('shell', 'cmd', 'uimode', 'night', 'no')
+    run('shell', 'wm', 'size', '1080x2400')
+    run('shell', 'wm', 'density', '420')
     run('shell', 'am', 'force-stop', 'dev.ontime')
     apk = 'https://github.com/nandurpm/on-time/releases/download/v5.0.0/ON-TIME.apk'
     payload = dict(tag='v5.0.0', notes='Emulator policy fixture', apk=apk, name='ON-TIME.apk',
