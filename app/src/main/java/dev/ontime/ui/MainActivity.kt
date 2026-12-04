@@ -4,7 +4,13 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.Crossfade
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,9 +18,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import dev.ontime.cloud.Cloud
@@ -22,7 +25,7 @@ import dev.ontime.data.*
 import dev.ontime.device.AvailableUpdateNotice
 import dev.ontime.device.UpdateAlerts
 import dev.ontime.device.Reminders
-import dev.ontime.reports.MonthlyReportWorker
+import dev.ontime.device.PunchTile
 import dev.ontime.reports.ReportsScreen
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -33,8 +36,13 @@ typealias RunAction = (String, suspend () -> Unit) -> Unit
 
 class MainActivity : FragmentActivity() {
     private var updateRequest by mutableIntStateOf(0)
+    private var punchRequest by mutableIntStateOf(0)
 
-    private fun consumeUpdateLink(intent: Intent?) {
+    private fun consumeShortcut(intent: Intent?) {
+        if (intent?.action == PunchTile.OPEN_PUNCH) {
+            intent.action = Intent.ACTION_MAIN
+            punchRequest++
+        }
         if (intent?.action == UpdateAlerts.OPEN_UPDATE) {
             intent.action = Intent.ACTION_MAIN
             updateRequest++
@@ -44,27 +52,38 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeUpdateLink(intent)
+        consumeShortcut(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        consumeUpdateLink(intent)
+        consumeShortcut(intent)
         UpdateAlerts.schedule(this)
+        dev.ontime.device.HolidayReviewWorker.schedule(this)
         val store = Store.get(this)
         Reminders.schedule(this)
-        MonthlyReportWorker.schedule(this)
+        androidx.work.WorkManager.getInstance(this).cancelUniqueWork("on-time-monthly-report")
         Cloud.sync(this)
-        setContent { OnTimeTheme { App(this, store, updateRequest) } }
+        setContent {
+            val settings by store.settings.collectAsState(initial = emptyMap())
+            OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true") {
+                val background = Paper.toArgb()
+                SideEffect { window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background)) }
+                App(this, store, updateRequest, punchRequest)
+            }
+        }
     }
 }
 
 @Composable
-private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
+private fun App(activity: FragmentActivity, store: Store, updateRequest: Int, punchRequest: Int) {
     val onboarding = remember { activity.getSharedPreferences("welcome", 0) }
     var welcomed by remember { mutableStateOf(onboarding.getBoolean("done", false)) }
     var page by rememberSaveable { mutableStateOf("Home") }
     var historyDate by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(punchRequest) {
+        if (punchRequest > 0) page = "Home"
+    }
     LaunchedEffect(store) {
         store.pendingCount.collect { count -> if (count > 0) Cloud.sync(activity) }
     }
@@ -103,7 +122,15 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
                         NavigationBarItem(
                             page == label,
                             { historyDate = null; page = label },
-                            icon = { NavIcon(i, page == label) },
+                            icon = {
+                                val icon = when (i) {
+                                    0 -> Icons.Filled.Home
+                                    1 -> Icons.Filled.DateRange
+                                    2 -> Icons.AutoMirrored.Filled.List
+                                    else -> Icons.Filled.Person
+                                }
+                                Icon(icon, contentDescription = null)
+                            },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = Blue,
@@ -141,7 +168,8 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
                         runCatching { ZoneId.of(settings["timezone"] ?: "Asia/Kolkata") }
                             .getOrDefault(ZoneId.of("Asia/Kolkata"))
                     }
-                when (page) {
+                Crossfade(page, label = "App tab") { target ->
+                when (target) {
                     "Home" -> Dashboard(activity, store, settings, zone, active, run) { date ->
                         historyDate = date
                         page = "History"
@@ -150,45 +178,7 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int) {
                     "Reports" -> ReportsScreen(store)
                     else -> ProfileScreen(activity, store, settings, run)
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NavIcon(index: Int, selected: Boolean) {
-    val c = if (selected) Blue else Muted
-    Canvas(Modifier.size(22.dp)) {
-        val u = size.width / 24
-        fun line(ax: Int, ay: Int, bx: Int, by: Int) =
-            drawLine(c, Offset(ax * u, ay * u), Offset(bx * u, by * u), 1.8f * u)
-        when (index) {
-            0 -> {
-                line(2, 11, 12, 3)
-                line(12, 3, 22, 11)
-                line(5, 10, 5, 21)
-                line(5, 21, 19, 21)
-                line(19, 21, 19, 10)
-            }
-            1 -> {
-                drawCircle(c, 9 * u, style = Stroke(1.8f * u))
-                line(12, 6, 12, 12)
-                line(12, 12, 17, 15)
-            }
-            2 -> {
-                line(3, 21, 21, 21)
-                line(6, 18, 6, 12)
-                line(12, 18, 12, 4)
-                line(18, 18, 18, 8)
-            }
-            else -> {
-                drawCircle(c, 4 * u, Offset(12 * u, 7 * u), style = Stroke(1.8f * u))
-                val p =
-                    Path().apply {
-                        moveTo(3 * u, 21 * u)
-                        cubicTo(4 * u, 10 * u, 20 * u, 10 * u, 21 * u, 21 * u)
-                    }
-                drawPath(p, c, style = Stroke(1.8f * u))
+                }
             }
         }
     }

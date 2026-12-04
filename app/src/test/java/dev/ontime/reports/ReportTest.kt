@@ -36,6 +36,12 @@ class ReportTest {
         assertEquals("08:16",sheet[4])
     }
 
+    @Test fun overnightPunchOutIsLabelledWithItsCalendarDay() {
+        val row = Day(start.toString(), zone = "Asia/Kolkata")
+        val departure = java.time.Instant.parse("2026-11-02T18:40:00Z").toEpochMilli()
+        assertEquals("00:10 (next day)", report(false).ledger.time(departure, row))
+    }
+
     @Test fun workbookContainsFiveValidWorksheetsAndEscapesUserText() {
         val stream=ByteArrayOutputStream()
         Workbook.write(report(false).sheets(),stream)

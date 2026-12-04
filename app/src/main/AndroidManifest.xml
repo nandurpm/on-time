@@ -14,6 +14,11 @@
         <activity android:name=".cloud.AuthCallbackActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="dev.ontime" android:host="auth" android:path="/callback"/></intent-filter>
         </activity>
+        <service android:name=".device.PunchTile" android:exported="true"
+            android:label="ON TIME Punch" android:icon="@drawable/ic_ontime"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+        </service>
         <receiver android:name=".device.ReminderReceiver" android:exported="false"/>
         <receiver android:name=".device.ClockReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.TIME_SET"/><action android:name="android.intent.action.TIMEZONE_CHANGED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>

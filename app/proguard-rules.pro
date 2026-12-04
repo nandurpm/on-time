@@ -1,0 +1,14 @@
+# The cloud API and existing JSON backups use these model field names.
+-keep,allowoptimization class dev.ontime.data.Day { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Profile { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Holiday { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Leave { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Setting { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Correction { <fields>; }
+-keep,allowoptimization class dev.ontime.data.PunchEvent { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Mutation { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Revision { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Meta { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Conflict { <fields>; }
+-keep,allowoptimization class dev.ontime.data.ArchivedEdit { <fields>; }
+-keep,allowoptimization class dev.ontime.data.Snapshot { <fields>; }

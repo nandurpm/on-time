@@ -273,6 +273,70 @@ class StoreTest {
         Assert.assertTrue(store.pending().any { it.kind == "setting" })
     }
 
+    @Test fun leaveRejectsHolidaysAndWeeklyOffs() = runBlocking {
+        store.setHoliday("2026-12-04", "Company holiday")
+        for (date in listOf("2026-12-04", "2026-12-06")) {
+            Assert.assertTrue(runCatching { store.recordLeave(date, "CL", 2) }.isFailure)
+        }
+        Assert.assertTrue(store.leave.first().isEmpty())
+    }
+
+    @Test fun punchOutAfterMidnightClosesTheOriginalWorkDate() = runBlocking {
+        store.punchIn()
+        current = LocalDateTime.parse("2026-12-04T00:10")
+        store.punchOut(workDate = "2026-12-03")
+        val row = store.days.first().single()
+        Assert.assertEquals("2026-12-03", row.date)
+        Assert.assertEquals("FULL_DAY", row.status)
+        Assert.assertEquals(430, row.otMinutes)
+        Assert.assertEquals(epoch(current), row.outAt)
+    }
+
+    @Test fun correctedOffDayCanChangeExtraWorkClassification() = runBlocking {
+        current = LocalDateTime.parse("2026-12-07T08:15")
+        val date = "2026-12-06"
+        val arrival = epoch(LocalDateTime.parse("${date}T14:00"))
+        val departure = epoch(LocalDateTime.parse("${date}T18:00"))
+        store.correct(date, arrival, departure, "Recorded missing holiday shift", "OT")
+        Assert.assertEquals(240, store.days.first().single().otMinutes)
+        store.correct(date, arrival, departure, "Choose compensatory time", "C-OFF")
+        val row = store.days.first().single()
+        Assert.assertEquals(0, row.otMinutes)
+        Assert.assertEquals("C-OFF", row.extraWork)
+    }
+
+    @Test fun stagedConflictDoesNotPreventApplyingAnIndependentRecord() = runBlocking {
+        store.setting("annualCL", "12")
+        val gson = com.google.gson.Gson()
+        val competing = gson.toJson(Setting("annualCL", "16"))
+        Assert.assertFalse(store.applyRemote("setting", "annualCL", competing, 10))
+        Assert.assertTrue(store.applyRemote("setting", "breakMinutes", gson.toJson(Setting("breakMinutes", "15")), 11))
+        Assert.assertEquals("15", store.settings.first()["breakMinutes"])
+        Assert.assertEquals("12", store.settings.first()["annualCL"])
+        store.acceptRemote("setting/annualCL")
+        Assert.assertEquals("16", store.settings.first()["annualCL"])
+    }
+
+    @Test fun quarantinedEditDoesNotBlockAnotherStream() = runBlocking {
+        store.setting("annualCL", "12")
+        store.setting("breakMinutes", "10")
+        val edits = store.pending()
+        store.quarantineOutgoing(edits[0].id, "Rejected")
+        Assert.assertEquals(edits[1].id, store.pending().single().id)
+        Assert.assertEquals(edits[0].payload, store.archived.first().single().payload)
+    }
+
+    @Test fun unlinkRetainsAttendanceAndAllowsAnotherOwner() = runBlocking {
+        store.bindAccount("old")
+        store.punchIn()
+        store.unlinkAccount()
+        Assert.assertNull(store.boundAccount())
+        Assert.assertTrue(store.pending().isEmpty())
+        Assert.assertEquals(1, store.days.first().size)
+        store.bindAccount("new")
+        Assert.assertEquals("new", store.boundAccount())
+    }
+
     @Test fun rejectedPunchLeavesNoPartialRecord() = runBlocking {
         current=current.withHour(13)
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)

@@ -15,7 +15,12 @@ internal data class Ledger(
     val zone get() = ZoneId.of(settings["timezone"] ?: "Asia/Kolkata")
     fun workingDays(rules: Map<String,String>) = (rules["workingDays"] ?: "1,2,3,4,5,6").split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
     val annualCL get() = settings["annualCL"]?.toDoubleOrNull() ?: 15.0
-    fun time(ms: Long?, day: Day? = null) = ms?.let { Instant.ofEpochMilli(it).atZone(day?.let { d -> ZoneId.of(d.zone) } ?: zone).format(DateTimeFormatter.ofPattern("HH:mm")) } ?: ""
+    fun time(ms: Long?, day: Day? = null): String {
+        val stamp = ms ?: return ""
+        val local = Instant.ofEpochMilli(stamp).atZone(day?.let { ZoneId.of(it.zone) } ?: zone)
+        val time = local.format(DateTimeFormatter.ofPattern("HH:mm"))
+        return if (day != null && local.toLocalDate().toString() > day.date) "$time (next day)" else time
+    }
     fun schedule(date: LocalDate, rules: Map<String,String>): String {
         val saturday = date.dayOfWeek == DayOfWeek.SATURDAY
         val prefix = if (saturday) "saturday" else "weekday"

@@ -94,9 +94,9 @@ object AttendanceEngine {
         date: LocalDate, start: LocalTime, end: LocalTime?,
         used: MonthlyUsage = MonthlyUsage(), policy: AttendancePolicy = AttendancePolicy(),
         holiday: Boolean = false, permission: Permission? = null, extra: ExtraWork? = null,
-        shift: PunchShift? = null, elapsed: Duration? = null
+        shift: PunchShift? = null, elapsed: Duration? = null, overnight: Boolean = false
     ): DayResult {
-        require(end == null || end >= start) { "Punch Out must follow Punch In." }
+        require(end == null || overnight || end >= start) { "Punch Out must follow Punch In." }
         val arrival = start.truncatedTo(ChronoUnit.MINUTES)
         val worked = end?.let { ((elapsed ?: Duration.between(start, it)).toMinutes() - policy.breakMinutes).coerceAtLeast(0) } ?: 0
         if (holiday || date.dayOfWeek !in policy.workingDays) {
@@ -135,11 +135,11 @@ object AttendanceEngine {
         val saturday = date.dayOfWeek == DayOfWeek.SATURDAY
         val cutoff = if (policy.requireShiftEnd) policy.end(date)
             else if (saturday) policy.saturdayEarly else policy.weekdayEarly
-        val departureCovered = end >= cutoff || applied != null
-        val present = if (secondShift) end > policy.secondShiftEnd && (!policy.requireShiftEnd || departureCovered)
+        val departureCovered = overnight || end >= cutoff || applied != null
+        val present = if (secondShift) (overnight || end > policy.secondShiftEnd) && (!policy.requireShiftEnd || departureCovered)
             else (!late || allowance != null) && departureCovered
         val otFrom = maxOf(start, if (saturday) policy.saturdayOtStart else policy.weekdayEnd)
-        val ot = Duration.between(otFrom, end).toMinutes().coerceAtLeast(0)
+        val ot = (Duration.between(otFrom, end).toMinutes() + if (overnight) 1440 else 0).coerceAtLeast(0)
         val minimum = if (saturday) policy.saturdayOtMinimum else policy.weekdayOtMinimum
         return DayResult(if (present) DayStatus.FULL_DAY else DayStatus.HALF_DAY, late, worked,
             if (ot >= minimum) ot else 0, allowance, applied, secondShift)
