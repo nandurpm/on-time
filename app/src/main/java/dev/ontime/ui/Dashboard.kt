@@ -1,13 +1,14 @@
 package dev.ontime.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.style.TextAlign
 import dev.ontime.cloud.Cloud
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -176,17 +177,22 @@ fun Dashboard(
             }
         }
         DashboardClock(zone, today, clockFormat, profile)
-        Section("Today’s attendance") {
-            StatusPill(
-                if (complete) human(day!!.status) else if (recordedIn) "Punched in" else if (punchInBlockedReason != null) "Punch In unavailable" else "Not punched in",
-                when {
-                    complete && day?.status == "HALF_DAY" -> Orange
-                    complete && day?.status == "EXTRA_WORK" -> Purple
-                    complete -> Green
-                    punchInBlockedReason != null && !recordedIn -> Orange
-                    else -> Blue
-                },
-            )
+        Section("") {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Today’s attendance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                StatusPill(
+                    if (complete) human(day!!.status) else if (recordedIn) "Punched in" else if (punchInBlockedReason != null) "Punch In unavailable" else "Not punched in",
+                    when {
+                        complete && day?.status == "HALF_DAY" -> Orange
+                        complete && day?.status == "EXTRA_WORK" -> Purple
+                        complete -> Green
+                        punchInBlockedReason != null && !recordedIn -> Orange
+                        recordedIn -> Green
+                        else -> Muted
+                    },
+                )
+            }
             Text(holiday?.name ?: when {
                 off -> "Weekly off"
                 target != null -> "Second Shift · Full day at ${target.atZone(zone).format(clockFormat)}"
@@ -194,10 +200,16 @@ fun Dashboard(
                 else -> "Shift · ${LocalTime.parse(start).format(clockFormat)} – ${LocalTime.parse(end).format(clockFormat)}"
             }, color = Muted)
             if (recordedIn) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MetricTile("Punch in", displayTime(day?.inAt, zone), Green)
-                    if (complete) MetricTile("Punch out", displayTime(day?.outAt, zone), Rose)
-                    MetricTile("Working time", duration(workMinutes), Blue)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val sideBySide = maxWidth >= 255.dp && LocalDensity.current.fontScale < 1.35f
+                    val punches: @Composable (Modifier) -> Unit = { cell ->
+                        PunchMetric("Punch In", displayTime(day?.inAt, zone), Green, cell)
+                        if (complete) PunchMetric("Punch Out", displayTime(day?.outAt, zone), PunchOutRed, cell)
+                        PunchMetric("Working time", duration(workMinutes), Blue, cell)
+                    }
+                    if (sideBySide && !complete) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { punches(Modifier.weight(1f)) }
+                    } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { punches(Modifier.fillMaxWidth()) }
                 }
             }
             if (!complete) {
@@ -246,13 +258,18 @@ fun Dashboard(
                         "Punch Out with ${selectedPermission / 60}-hour early-departure permission."
                     else -> "Next: Punch Out · Saves the current time."
                 }
+                val warning = blockedReason != null ||
+                    (recordedIn && target != null && now.toInstant() < target) ||
+                    (!off && recordedIn && !chosenShift && beforeShiftEnd && selectedPermission == 0)
                 Text(
                     summary,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = if (blockedReason != null || (!off && recordedIn && !chosenShift && beforeShiftEnd && selectedPermission == 0)) Orange else Muted,
+                    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
+                        .then(if (warning) Modifier.background(Orange.copy(alpha = .10f), RoundedCornerShape(12.dp))
+                            .padding(10.dp) else Modifier),
+                    color = if (warning) Orange else Muted,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (busy || verifying) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (verifying) LinearProgressIndicator(Modifier.fillMaxWidth())
                 SwipePunchAction(
                     punchLabel,
                     if (isPunchIn) PunchSwipeKind.IN else PunchSwipeKind.OUT,
@@ -278,7 +295,11 @@ fun Dashboard(
             }
         }
         ReminderHealthNotice()
-        Text("This month", style = MaterialTheme.typography.titleLarge)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("This month", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(today.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())),
+                style = MaterialTheme.typography.labelLarge, color = Blue)
+        }
         BoxWithConstraints {
             val columns = when {
                 LocalDensity.current.fontScale >= 1.45f || maxWidth < 295.dp -> 1
@@ -341,16 +362,37 @@ private fun DashboardClock(zone: ZoneId, date: LocalDate, format: DateTimeFormat
             delay(1000)
         }
     }
+    val profileBlock: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            StatusPill(deviceGreeting(now.toInstant()), Blue)
+            if (profile.name.isNotBlank()) Text(profile.name,
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            val job = listOf(profile.company, profile.designation).filter(String::isNotBlank)
+            if (job.isNotEmpty()) Text(job.joinToString(" · "), color = Muted)
+        }
+    }
+    val clockBlock: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(now.format(format), style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.ExtraBold, color = Blue)
+            Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault())), color = Muted)
+            StatusPill("Live time", Green)
+        }
+    }
     Section("") {
-        Text(deviceGreeting(now.toInstant()), color = Muted, style = MaterialTheme.typography.labelLarge)
-        if (profile.name.isNotBlank()) Text(profile.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        val job = listOf(profile.company, profile.designation).filter(String::isNotBlank)
-        if (job.isNotEmpty()) Text(job.joinToString(" · "), color = Muted)
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(now.format(format), style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.Bold, color = Blue, textAlign = TextAlign.Center)
-            Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault())),
-                color = Muted, textAlign = TextAlign.Center)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 285.dp && LocalDensity.current.fontScale < 1.25f) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    profileBlock(Modifier.weight(1f))
+                    clockBlock(Modifier.weight(1f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    profileBlock(Modifier.fillMaxWidth())
+                    HorizontalDivider(color = Line)
+                    clockBlock(Modifier.fillMaxWidth())
+                }
+            }
         }
     }
 }

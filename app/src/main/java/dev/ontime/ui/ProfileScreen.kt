@@ -106,7 +106,8 @@ fun ProfileScreen(
                         val connected = Cloud.email(activity) != null
                         StatusPill(if (connected) "Cloud account connected" else "Local profile", if (connected) Green else Blue)
                         Cloud.lastSynced(activity).takeIf { connected && it > 0 }?.let {
-                            Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}", color = Muted)
+                            Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}",
+                                color = Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }
                 }
@@ -116,7 +117,10 @@ fun ProfileScreen(
             PageTitle(current)
         }
         groups.forEach { (group, titles) ->
-            if (current.isEmpty()) item { PageTitle(group) }
+            if (current.isEmpty()) item {
+                Text(group, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    color = Ink, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+            }
             titles.filter { current.isEmpty() || current == it }.forEach { title ->
             item {
                 val description = when (title) {
@@ -137,7 +141,8 @@ fun ProfileScreen(
                     "Work schedule & rules" -> Purple
                     "Work calendar" -> Green
                     "Device settings" -> Blue
-                    "Cloud account" -> Rose
+                    "Cloud account" -> Green
+                    "Appearance" -> Purple
                     "Backup & restore" -> Orange
                     else -> Blue
                 }

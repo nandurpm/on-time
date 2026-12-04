@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -316,10 +317,17 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         if (calendar || entryDetails) item {
             Section(chosen.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))) {
                 StatusPill(label(chosen), tint(chosen) ?: Blue)
-                Detail("Punch In", displayTime(rec?.inAt, recordedZone))
                 val departureDate = rec?.outAt?.let { Instant.ofEpochMilli(it).atZone(recordedZone).toLocalDate() }
-                Detail(if (departureDate != null && departureDate > chosen) "Punch Out · next day" else "Punch Out",
-                    displayTime(rec?.outAt, recordedZone))
+                val outLabel = if (departureDate != null && departureDate > chosen) "Punch Out · next day" else "Punch Out"
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val times: @Composable (Modifier) -> Unit = { cell ->
+                        PunchMetric("Punch In", displayTime(rec?.inAt, recordedZone), Green, cell)
+                        PunchMetric(outLabel, displayTime(rec?.outAt, recordedZone), PunchOutRed, cell)
+                    }
+                    if (maxWidth >= 245.dp && LocalDensity.current.fontScale < 1.35f) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { times(Modifier.weight(1f)) }
+                    } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { times(Modifier.fillMaxWidth()) }
+                }
                 rec?.let {
                     val punchShift = JSONObject(it.rules).optString("punchShift")
                     if (punchShift == "SECOND_SHIFT") Detail("Shift", "Second Shift")
@@ -451,8 +459,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)))
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StatusPill(date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)), Blue)
                         StatusPill(label(date), tint(date) ?: Blue)
                     }
                     val record = byDate[date.toString()]
