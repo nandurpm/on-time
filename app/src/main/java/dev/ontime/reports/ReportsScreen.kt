@@ -18,6 +18,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.dp
 import dev.ontime.data.Store
 import dev.ontime.ui.*
@@ -31,6 +34,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.*
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReportsScreen(store: Store) {
     val data by remember(store) { ledger(store) }.collectAsState(initial=null)
@@ -70,7 +74,7 @@ fun ReportsScreen(store: Store) {
         }
         Text("Export report",style=MaterialTheme.typography.titleLarge)
         for(format in Format.values()) {
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({
                     if(format==Format.PDF) pdf.launch(format.name(report)) else excel.launch(format.name(report))
                 },enabled=!busy) { Text(if (format == Format.PDF) "Export PDF" else "Export Excel") }
@@ -85,9 +89,9 @@ fun ReportsScreen(store: Store) {
                 },enabled=!busy) { Text("Share ${format.ext.uppercase()}") }
             }
         }
-        if(message.isNotEmpty()) Text(message)
+        if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Section("Attendance summary") {
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+            val ring: @Composable () -> Unit = {
                 val pct = report.percentage
                 Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
                     Canvas(Modifier.fillMaxSize()) {
@@ -95,16 +99,30 @@ fun ReportsScreen(store: Store) {
                         val ring = Size(size.width - 2 * inset, size.height - 2 * inset)
                         drawArc(chartLine, -90f, 360f, false, Offset(inset,inset), ring, style=Stroke(inset))
                         val sweep = ((pct ?: 0.0) * 3.6).toFloat().coerceIn(0f, 360f)
-                        drawArc(chartGreen, -90f, sweep * .72f, false, Offset(inset,inset), ring, style=Stroke(inset))
-                        drawArc(chartBlue, -90f + sweep * .72f, sweep * .28f, false, Offset(inset,inset), ring, style=Stroke(inset))
+                        drawArc(chartGreen, -90f, sweep, false, Offset(inset,inset), ring, style=Stroke(inset))
                     }
                     Text(pct?.let { String.format(Locale.getDefault(), "%.0f%%", it) } ?: "—",
                         style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            }
+            val totals: @Composable (Modifier) -> Unit = { modifier ->
+                Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusPill("${report.full} full days", Green)
                     StatusPill("${report.half} half days", Orange)
                     Text("${report.scheduled.size} scheduled days to date", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth < 265.dp || LocalDensity.current.fontScale >= 1.4f) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ring()
+                        totals(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        ring()
+                        totals(Modifier.weight(1f))
+                    }
                 }
             }
             Text(report.formula, style=MaterialTheme.typography.bodySmall, color=Muted)

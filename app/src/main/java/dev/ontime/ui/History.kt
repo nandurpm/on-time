@@ -31,7 +31,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 @Composable
-fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction, initialDate: String? = null) {
+fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction, initialDate: String? = null, onDateOpened: () -> Unit = {}) {
     val context = LocalContext.current
     val clockFormat = clockFormatFor(context)
     val installedOn = remember(context, zone) {
@@ -49,9 +49,16 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val all by store.days.collectAsState(initial = emptyList())
     val holidays by store.holidays.collectAsState(initial = emptyList())
     val leaves by store.leave.collectAsState(initial = emptyList())
-    var monthText by rememberSaveable(initialDate) { mutableStateOf(YearMonth.from(initialDate?.let(LocalDate::parse) ?: today).toString()) }
+    var monthText by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
     val month = YearMonth.parse(monthText)
-    var selected by rememberSaveable(initialDate) { mutableStateOf(initialDate ?: today.toString()) }
+    var selected by rememberSaveable { mutableStateOf(today.toString()) }
+    LaunchedEffect(initialDate) {
+        initialDate?.let { date ->
+            monthText = YearMonth.from(LocalDate.parse(date)).toString()
+            selected = date
+            onDateOpened()
+        }
+    }
     var calendar by rememberSaveable { mutableStateOf(true) }
     var filter by rememberSaveable { mutableStateOf("All") }
     var dialog by remember { mutableStateOf("") }
@@ -241,7 +248,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         val date = dates.getOrNull(week * 7 + i - offset)
                         Box(
                             Modifier.weight(1f)
-                                .height(42.dp)
+                                .heightIn(min = 48.dp)
                                 .background(
                                     if (date == chosen) Blue else date?.let { tint(it)?.copy(alpha = .13f) } ?: Color.Transparent,
                                     RoundedCornerShape(12.dp),
@@ -253,7 +260,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                                 )
                                 .then(if (date == null) Modifier else Modifier.semantics {
                                     contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)) +
-                                        ", " + label(date) + if (date == chosen) ", selected" else ""
+                                        ", " + label(date) + (if (date == today) ", today" else "") + if (date == chosen) ", selected" else ""
                                 }),
                             contentAlignment = Alignment.Center,
                         ) {

@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.1.0
+
+- Sync audited removals of mistakenly recorded open punches without deleting newer or unsent punches.
+- Use green for Punch In and red for Punch Out in both themes. Labels and accessible confirmation remain available.
+- Build and test the unsigned APK on a separate runner before handing it to the signing job.
+
+- Encrypt new manual and daily backups with a portable passphrase. Older JSON backups can still be restored. Re-enable daily backups with a passphrase after upgrading.
+- Isolate release signing after the unsigned build and pin GitHub Actions.
+- Limit attendance sync writes per account without pruning change history.
+- Preserve tab state and improve narrow-screen layouts, large text, History targets, and export feedback.
+
 ## 2.0.1
 - Keep both punches when offline devices claim the same monthly permission. The earliest eligible work date takes precedence.
 - Flag overlapping leave in History and reports. Cancel the leave from History to restore its balance without changing punches.

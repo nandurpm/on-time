@@ -554,96 +554,95 @@ private fun ProfileEditor(profile: Profile, store: Store, run: RunAction) {
 private fun BackupControls(store: Store, run: RunAction) {
     val context = LocalContext.current
     var automatic by remember { mutableStateOf(AutomaticBackup.destination(context) != null) }
+    var destinationChoice by remember { mutableStateOf("") }
+    var pendingPassword by remember { mutableStateOf("") }
     val backupFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) run("Daily backup enabled") {
-            AutomaticBackup.select(context, uri)
+        val password = pendingPassword
+        pendingPassword = ""
+        if (uri != null && password.length >= 12) run("Encrypted daily backup enabled") {
+            AutomaticBackup.select(context, uri, password)
             automatic = true
         }
     }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
-    val save =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/json")
-        ) { uri ->
-            if (uri != null)
-                run("Backup saved") {
-                    val data = store.backup()
-                    withContext(Dispatchers.IO) {
-                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt"))
-                            .bufferedWriter()
-                            .use { it.write(data) }
-                    }
-                }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val password = pendingPassword
+        pendingPassword = ""
+        if (uri != null && password.length >= 12) run("Encrypted backup saved") {
+            withContext(Dispatchers.IO) {
+                val data = BackupEncryption.seal(store.backup(), password)
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(data) }
+            }
         }
-    val open =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-            restoreUri = it
-        }
-    Text(
-        "Backups include personal attendance records and any saved punch locations. Choose a private destination."
-    )
-    Detail("Automatic backup", if (automatic) "Daily" else "Off")
-    OutlinedButton(onClick = { backupFolder.launch(null) }) {
-        Text(if (automatic) "Change backup folder" else "Choose folder for daily backup")
     }
-    if (automatic) {
-        Text("Each backup is a separate file in the selected folder.", color = Muted)
-        TextButton(onClick = {
-            AutomaticBackup.stop(context)
-            automatic = false
-        }) { Text("Turn off automatic backup") }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
+    Text("Backups include attendance and saved punch locations. Keep the passphrase to restore on another device.")
+    Detail("Automatic backup", if (automatic) "Encrypted daily" else "Off")
+    OutlinedButton(onClick = { destinationChoice = "Daily backup" }) {
+        Text(if (automatic) "Change daily backup settings" else "Set up encrypted daily backup")
     }
-    OutlinedButton(onClick = { save.launch("ON-TIME-backup-${LocalDate.now()}.json") }) {
-        Text("Save backup")
-    }
-    OutlinedButton(
-        onClick = {
-            open.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-        }
-    ) {
+    if (automatic) TextButton(onClick = {
+        AutomaticBackup.stop(context)
+        automatic = false
+    }) { Text("Turn off automatic backup") }
+    OutlinedButton(onClick = { destinationChoice = "Save backup" }) { Text("Save encrypted backup") }
+    OutlinedButton(onClick = { open.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) {
         Text("Restore from backup")
     }
+    if (destinationChoice.isNotEmpty()) BackupPassphraseDialog(destinationChoice, creating = true,
+        close = { destinationChoice = "" }) { password ->
+        pendingPassword = password
+        val daily = destinationChoice == "Daily backup"
+        destinationChoice = ""
+        if (daily) backupFolder.launch(null) else save.launch("ON-TIME-backup-${LocalDate.now()}.ontime")
+    }
     restoreUri?.let { uri ->
-        AlertDialog(
-            onDismissRequest = { restoreUri = null },
-            title = { Text("Restore backup?") },
-            text = {
-                Text(
-                    "Restore to a fresh local profile. A cloud-linked backup must use its original account."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        run("Backup restored") {
-                            val data =
-                                withContext(Dispatchers.IO) {
-                                    requireNotNull(context.contentResolver.openInputStream(uri))
-                                        .bufferedReader()
-                                        .use { reader ->
-                                            val buffer = CharArray(8192)
-                                            buildString {
-                                                while (true) {
-                                                    val count = reader.read(buffer)
-                                                    if (count < 0) break
-                                                    require(length + count <= MAX_BACKUP_CHARS) {
-                                                        "Backup exceeds the restore size limit."
-                                                    }
-                                                    append(buffer, 0, count)
-                                                }
-                                            }
-                                        }
-                                }
-                            store.restore(data)
-                            restoreUri = null
-                            Reminders.schedule(context)
+        BackupPassphraseDialog("Restore backup", creating = false, close = { restoreUri = null }) { password ->
+            run("Backup restored") {
+                val json = withContext(Dispatchers.IO) {
+                    val file = requireNotNull(context.contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
+                        val buffer = CharArray(8192)
+                        buildString {
+                            while (true) {
+                                val count = reader.read(buffer)
+                                if (count < 0) break
+                                require(length + count <= MAX_BACKUP_CHARS) { "Backup exceeds the restore size limit." }
+                                append(buffer, 0, count)
+                            }
                         }
                     }
-                ) {
-                    Text("Restore")
+                    BackupEncryption.open(file, password)
                 }
-            },
-            dismissButton = { TextButton(onClick = { restoreUri = null }) { Text("Cancel") } },
-        )
+                store.restore(json)
+                restoreUri = null
+                Reminders.schedule(context)
+            }
+        }
     }
+}
+
+@Composable
+private fun BackupPassphraseDialog(title: String, creating: Boolean, close: () -> Unit, proceed: (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    val mask = androidx.compose.ui.text.input.PasswordVisualTransformation()
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (creating) "Use at least 12 characters. Save the passphrase somewhere private."
+                    else "Restore to a fresh local profile. Leave the passphrase blank for an older JSON backup.")
+                OutlinedTextField(password, { password = it }, label = { Text("Backup passphrase") },
+                    singleLine = true, visualTransformation = mask)
+                if (creating) OutlinedTextField(confirm, { confirm = it }, label = { Text("Repeat passphrase") },
+                    singleLine = true, visualTransformation = mask)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !creating || (password.length >= 12 && password == confirm),
+                onClick = { proceed(password) }) { Text(if (creating) "Choose location" else "Restore") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
 }
