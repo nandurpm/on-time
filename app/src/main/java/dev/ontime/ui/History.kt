@@ -32,6 +32,8 @@ import org.json.JSONObject
 
 @Composable
 fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction, initialDate: String? = null) {
+    val clockFormat = clockFormatFor(LocalContext.current)
+    fun displayTime(epoch: Long?, workZone: ZoneId) = formatPunchTime(epoch, workZone, clockFormat)
     val currentTime by produceState(Instant.now()) {
         while (true) {
             value = Instant.now()

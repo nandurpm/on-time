@@ -20,6 +20,7 @@ import java.time.*
 class Store internal constructor(private val db:LocalDb, private val clock:Clock = Clock.systemUTC()) {
     private val dao = db.records()
     private val json:Gson = GsonBuilder().serializeNulls().create()
+    private val backupStore = BackupStore(db, json) { recalculate(it) }
     val days = dao.days()
     val profile = dao.profile().map { it ?: Profile() }
     val settings = dao.settings().map { rows -> rows.associate { it.name to it.value } }
@@ -80,19 +81,24 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         dao.put(value)
         enqueue("profile","profile",value.copy(photo=""))
     }
-    suspend fun setting(key:String,value:String) = db.withTransaction {
+    private suspend fun validateSetting(key: String, value: String) {
         require(key.isNotBlank() && key.length <= 100 && value.length <= 2048)
         val next = config() + (key to value)
         zone(next)
-        policy(next,LocalDate.of(2026,1,2))
-        policy(next,LocalDate.of(2026,1,3))
-        if(key=="annualCL") require(value.toDouble().let { it.isFinite() && it >= 0 })
-        if(key=="coffExpiryDays") require(value.isEmpty() || value.toLong() in 1..36500)
-        if(key=="coffMinutesPerDay") require(value.isEmpty() || value.toInt()>0)
-        val row = Setting(key,value)
-        dao.put(row)
-        enqueue("setting",key,row)
+        policy(next, LocalDate.of(2026, 1, 2))
+        policy(next, LocalDate.of(2026, 1, 3))
+        if (key == "annualCL") require(value.toDouble().let { it.isFinite() && it >= 0 })
+        if (key == "coffExpiryDays") require(value.isEmpty() || value.toLong() in 1..36500)
+        if (key == "coffMinutesPerDay") require(value.isEmpty() || value.toInt() > 0)
     }
+
+    suspend fun setting(key: String, value: String) = db.withTransaction {
+        validateSetting(key, value)
+        val row = Setting(key, value)
+        dao.put(row)
+        enqueue("setting", key, row)
+    }
+
     suspend fun setHoliday(date:String,name:String,greeting:String="",enabled:Boolean=true) = db.withTransaction {
         LocalDate.parse(date)
         require(name.isNotBlank())
@@ -412,10 +418,29 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
                 require(day.date==row.date)
                 dao.put(row);dao.put(day);recalculate(LocalDate.parse(day.date))
             }
-            "profile" -> dao.put(json.fromJson(body,Profile::class.java))
-            "holiday" -> dao.put(json.fromJson(body,Holiday::class.java))
-            "leave" -> dao.put(json.fromJson(body,Leave::class.java))
-            "setting" -> dao.put(json.fromJson(body,Setting::class.java))
+            "profile" -> {
+                val row = json.fromJson(body, Profile::class.java)
+                require(key == "profile" && row.key == key)
+                dao.put(row)
+            }
+            "holiday" -> {
+                val row = json.fromJson(body, Holiday::class.java)
+                require(row.date == key && row.name.isNotBlank())
+                LocalDate.parse(key)
+                dao.put(row)
+            }
+            "leave" -> {
+                val row = json.fromJson(body, Leave::class.java)
+                require(row.date == key && row.type in setOf("CL", "C-OFF", "LOP") && row.halfDays in 1..2)
+                LocalDate.parse(key)
+                dao.put(row)
+            }
+            "setting" -> {
+                val row = json.fromJson(body, Setting::class.java)
+                require(row.name == key)
+                validateSetting(row.name, row.value)
+                dao.put(row)
+            }
             else -> error("Unknown record type: $kind")
         }
         dao.put(Revision(stream,revision))
@@ -456,33 +481,8 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         dao.clearConflict(stream)
     }
 
-    suspend fun backup():String = db.withTransaction {
-        json.toJson(Snapshot(1,dao.allDays(),dao.profile().first(),dao.settingsNow(),dao.holidays().first(),
-            dao.allLeaves(),dao.corrections().first(),dao.allEvents(),dao.revisions(),dao.metadata(),
-            dao.conflicts().first(),dao.archive().first(),dao.punchEvents()))
-    }
-
-    suspend fun restore(backup:String) = db.withTransaction {
-        require(backup.length <= MAX_BACKUP_CHARS) { "Backup exceeds the restore size limit." }
-        val snapshot=requireNotNull(json.fromJson(backup,Snapshot::class.java))
-        require(snapshot.version==1) { "Unsupported backup format." }
-        require(dao.allDays().isEmpty() && dao.profile().first()==null && dao.allLeaves().isEmpty() &&
-            dao.settingsNow().isEmpty() && dao.allEvents().isEmpty() && dao.revisions().isEmpty() &&
-            dao.corrections().first().isEmpty() && boundAccount()==null) { "Restore requires a fresh local database." }
-        snapshot.punchEvents.orEmpty().forEach { dao.insertEvent(it) }
-        snapshot.days.forEach { require(it.inAt!=null); LocalDate.parse(it.date); dao.put(it) }
-        snapshot.profile?.let { require(it.key=="profile"); dao.put(it) }
-        snapshot.settings.forEach { dao.put(it) }
-        snapshot.holidays.forEach { LocalDate.parse(it.date);dao.put(it) }
-        snapshot.leave.forEach { require(it.halfDays in 1..2);dao.put(it) }
-        snapshot.corrections.forEach { dao.put(it) }
-        snapshot.events.forEach { require(it.sequence>0);dao.enqueue(it) }
-        snapshot.revisions.forEach { dao.put(it) }
-        snapshot.meta.forEach { require(it.name=="owner");dao.put(it) }
-        snapshot.conflicts.forEach { dao.put(it) }
-        snapshot.archive.forEach { dao.put(it) }
-        snapshot.days.map { LocalDate.parse(it.date).withDayOfMonth(1) }.distinct().forEach { recalculate(it) }
-    }
+    suspend fun backup(): String = backupStore.backup()
+    suspend fun restore(backup: String) = backupStore.restore(backup)
 
     companion object {
         // Absent in historical Day.rules; those closed days keep their original departure policy.
@@ -504,12 +504,6 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     }
 }
 
-
-internal const val MAX_BACKUP_CHARS = 40_000_000
-
-private data class Snapshot(val version:Int,val days:List<Day>,val profile:Profile?,val settings:List<Setting>,
-    val holidays:List<Holiday>,val leave:List<Leave>,val corrections:List<Correction>,val events:List<Mutation>,
-    val revisions:List<Revision>,val meta:List<Meta>,val conflicts:List<Conflict>,val archive:List<ArchivedEdit>,val punchEvents:List<PunchEvent>?)
 
 fun compOffRemaining(asOf:LocalDate,days:List<Day>,leave:List<Leave>):Double {
     val credits=days.filter { it.coffHalfDays>0 }.map {

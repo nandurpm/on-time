@@ -22,6 +22,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import android.os.Build
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -97,7 +99,7 @@ val Rose: Color @Composable get() = LocalOnTimePalette.current.rose
 val Mint: Color @Composable get() = LocalOnTimePalette.current.mint
 
 @Composable
-fun OnTimeTheme(content: @Composable () -> Unit) {
+fun OnTimeTheme(dynamicColors: Boolean = false, content: @Composable () -> Unit) {
     val palette = if (isSystemInDarkTheme()) DarkPalette else LightPalette
     val scheme = if (palette.dark) {
         darkColorScheme(
@@ -138,8 +140,22 @@ fun OnTimeTheme(content: @Composable () -> Unit) {
             outlineVariant = palette.line,
         )
     }
-    CompositionLocalProvider(LocalOnTimePalette provides palette) {
-        MaterialTheme(colorScheme = scheme, content = content)
+    val context = LocalContext.current
+    val active = if (dynamicColors && Build.VERSION.SDK_INT >= 31) {
+        if (palette.dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else scheme
+    val activePalette = if (active === scheme) palette else palette.copy(
+        ink = active.onSurface,
+        blue = active.primary,
+        muted = active.onSurfaceVariant,
+        paper = active.background,
+        surface = active.surface,
+        blueWash = active.primaryContainer,
+        line = active.outlineVariant,
+        skyline = active.surfaceVariant,
+    )
+    CompositionLocalProvider(LocalOnTimePalette provides activePalette) {
+        MaterialTheme(colorScheme = active, content = content)
     }
 }
 

@@ -185,6 +185,13 @@ fun ProfileScreen(
                                 CalendarImport(store, run)
                                 Text("Bundled Tamil Nadu holiday packs add missing dates and keep your calendar edits.",
                                     style = MaterialTheme.typography.bodySmall, color = Muted)
+                                val calendarToday = LocalDate.now(runCatching { ZoneId.of(settings["timezone"] ?: "Asia/Kolkata") }
+                                    .getOrDefault(ZoneId.of("Asia/Kolkata")))
+                                val reviewYear = if (calendarToday.monthValue >= 10) calendarToday.year + 1 else calendarToday.year
+                                if (holidays.none { it.date.startsWith("$reviewYear-") }) {
+                                    Text("Review the $reviewYear work calendar. Import public holidays or add your company dates.",
+                                        style = MaterialTheme.typography.bodyMedium, color = Orange)
+                                }
                                 bundledHolidayPacks.keys.sorted().forEach { year ->
                                     OutlinedButton(onClick = {
                                         run("Imported Tamil Nadu holidays for $year") {
@@ -235,7 +242,14 @@ fun ProfileScreen(
                                         }
                                     }
                             }
-                            "Device settings" -> DeviceSettings()
+                            "Device settings" -> {
+                                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                    Toggle("Match wallpaper colors", settings["dynamicColors"] == "true") {
+                                        run("") { store.setting("dynamicColors", it.toString()) }
+                                    }
+                                }
+                                DeviceSettings()
+                            }
                             "Backup & restore" -> BackupControls(store, run)
                             "Cloud account" -> {
                                 conflicts.forEach { conflict ->
@@ -539,6 +553,13 @@ private fun ProfileEditor(profile: Profile, store: Store, run: RunAction) {
 @Composable
 private fun BackupControls(store: Store, run: RunAction) {
     val context = LocalContext.current
+    var automatic by remember { mutableStateOf(AutomaticBackup.destination(context) != null) }
+    val backupFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) run("Daily backup enabled") {
+            AutomaticBackup.select(context, uri)
+            automatic = true
+        }
+    }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
     val save =
         rememberLauncherForActivityResult(
@@ -561,6 +582,17 @@ private fun BackupControls(store: Store, run: RunAction) {
     Text(
         "Backups include personal attendance records and any saved punch locations. Choose a private destination."
     )
+    Detail("Automatic backup", if (automatic) "Daily" else "Off")
+    OutlinedButton(onClick = { backupFolder.launch(null) }) {
+        Text(if (automatic) "Change backup folder" else "Choose folder for daily backup")
+    }
+    if (automatic) {
+        Text("Each backup is a separate file in the selected folder.", color = Muted)
+        TextButton(onClick = {
+            AutomaticBackup.stop(context)
+            automatic = false
+        }) { Text("Turn off automatic backup") }
+    }
     OutlinedButton(onClick = { save.launch("ON-TIME-backup-${LocalDate.now()}.json") }) {
         Text("Save backup")
     }

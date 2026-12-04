@@ -105,7 +105,7 @@ fun DeviceSettings() {
                 Text(kind.label, Modifier.weight(1f))
                 if (kind == Reminder.SECOND) {
                     val end = todayRecord?.takeIf { it.outAt == null }?.let(::secondShiftReminderInstant)
-                    Text(end?.atZone(workZone)?.format(dev.ontime.ui.clockFormat) ?: "After Punch In",
+                    Text(end?.atZone(workZone)?.format(dev.ontime.ui.clockFormatFor(context)) ?: "After Punch In",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
                 } else TextButton(onClick = {
                     TimePickerDialog(context, { _, hour, minute ->
