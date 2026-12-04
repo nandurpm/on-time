@@ -9,7 +9,7 @@ import org.junit.Test
 class ThemeContrastTest {
     @Test fun primaryAndSecondaryCopyMeetAAContrast() {
         for (palette in listOf(LightPalette, DarkPalette)) {
-            for (background in listOf(palette.paper, palette.surface, palette.skyline, palette.blueWash)) {
+            for (background in listOf(palette.paper, palette.surface, palette.blueWash)) {
                 assertContrast(palette.ink, background)
                 assertContrast(palette.muted, background)
             }

@@ -148,6 +148,7 @@ fun ProfileScreen(
                     tint = tint,
                     expanded = false,
                     onToggle = { section = title },
+                    opensPage = true,
                 ) {}
                 else Section("") {
                         when (title) {

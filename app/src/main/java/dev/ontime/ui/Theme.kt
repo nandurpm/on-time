@@ -54,7 +54,7 @@ internal data class OnTimePalette(
 
 internal val LightPalette = OnTimePalette(
     ink = Color(0xFF14213D),
-    blue = Color(0xFF2563EB),
+    blue = Color(0xFF1D4ED8),
     muted = Color(0xFF42586E),
     paper = Color(0xFFF4F6FA),
     surface = Color.White,
@@ -62,7 +62,7 @@ internal val LightPalette = OnTimePalette(
     line = Color(0xFFD5E4F4),
     green = Color(0xFF126E43),
     orange = Color(0xFF92520A),
-    purple = Color(0xFF7C3AED),
+    purple = Color(0xFF6D28D9),
     rose = Color(0xFFB91C1C),
     mint = Color(0xFFE4F6EE),
     dark = false,
@@ -125,7 +125,7 @@ fun OnTimeTheme(dynamicColors: Boolean = false, appearance: String? = null, cont
         )
     } else {
         lightColorScheme(
-            primary = palette.blue,
+            primary = Color(0xFF2563EB),
             onPrimary = Color.White,
             secondary = Color(0xFF216657),
             onSecondary = Color.White,
@@ -291,6 +291,7 @@ internal fun SettingsSection(
     tint: Color,
     expanded: Boolean,
     onToggle: () -> Unit,
+    opensPage: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -302,7 +303,7 @@ internal fun SettingsSection(
         Column {
             Row(
                 Modifier.fillMaxWidth()
-                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .semantics { if (!opensPage) stateDescription = if (expanded) "Expanded" else "Collapsed" }
                     .clickable(role = Role.Button, onClick = onToggle)
                     .padding(14.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -347,8 +348,13 @@ internal fun SettingsSection(
                     val stroke = 1.8.dp.toPx()
                     val edge = if (expanded) h * .63f else h * .37f
                     val center = h - edge
-                    drawLine(tint, Offset(w * .15f, edge), Offset(w * .50f, center), stroke)
-                    drawLine(tint, Offset(w * .50f, center), Offset(w * .85f, edge), stroke)
+                    if (opensPage) {
+                        drawLine(tint, Offset(w * .35f, h * .20f), Offset(w * .65f, h * .50f), stroke)
+                        drawLine(tint, Offset(w * .65f, h * .50f), Offset(w * .35f, h * .80f), stroke)
+                    } else {
+                        drawLine(tint, Offset(w * .15f, edge), Offset(w * .50f, center), stroke)
+                        drawLine(tint, Offset(w * .50f, center), Offset(w * .85f, edge), stroke)
+                    }
                 }
             }
             if (expanded) {
