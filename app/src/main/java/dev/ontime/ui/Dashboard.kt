@@ -7,8 +7,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.*
@@ -359,11 +357,8 @@ fun Dashboard(
         announcement?.let { HomeAnnouncementCard(it) }
         HomeQuickActions(
             today = today,
-            recordedIn = recordedIn,
-            complete = complete,
             openHistory = openHistory,
             openProfile = openProfile,
-            onPunch = { punch(!recordedIn) },
         )
     }
 }
@@ -407,11 +402,8 @@ private fun HomeAnnouncementCard(announcement: HomeAnnouncement) {
 @Composable
 private fun HomeQuickActions(
     today: LocalDate,
-    recordedIn: Boolean,
-    complete: Boolean,
     openHistory: (String) -> Unit,
     openProfile: () -> Unit,
-    onPunch: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -440,30 +432,6 @@ private fun HomeQuickActions(
                 contentDescription = "Open profile",
             )
         }
-        if (!complete) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HomeQuickAction(
-                    label = if (recordedIn) "Punch out" else "Punch in",
-                    icon = if (recordedIn) Icons.Outlined.ArrowForward else Icons.Outlined.ArrowBack,
-                    tint = if (recordedIn) PunchOutRed else Green,
-                    onClick = onPunch,
-                    modifier = Modifier.weight(1f),
-                    contentDescription = if (recordedIn) "Punch out now" else "Punch in now",
-                    emphasized = recordedIn,
-                )
-                HomeQuickAction(
-                    label = "Attendance",
-                    icon = Icons.Outlined.DateRange,
-                    tint = Orange,
-                    onClick = { openHistory(today.toString()) },
-                    modifier = Modifier.weight(1f),
-                    contentDescription = "Open attendance details",
-                )
-            }
-        }
     }
 }
 
@@ -475,22 +443,17 @@ private fun HomeQuickAction(
     onClick: () -> Unit,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    emphasized: Boolean = false,
 ) {
     Card(
         onClick = onClick,
         modifier = modifier.heightIn(min = 92.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (emphasized) {
-                tint.copy(alpha = 0.14f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
+            containerColor = MaterialTheme.colorScheme.surface,
         ),
         border = BorderStroke(
             1.dp,
-            tint.copy(alpha = if (emphasized) 0.45f else 0.22f),
+            tint.copy(alpha = 0.22f),
         ),
     ) {
         Column(
@@ -512,8 +475,8 @@ private fun HomeQuickAction(
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium,
-                color = if (emphasized) tint else MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
             )
         }
