@@ -15,7 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -491,7 +491,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         if (corrections.any { it.date == record.date }) Text("Corrected", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     }
-                    Icon(Icons.Outlined.ChevronRight, contentDescription = "Open attendance details", tint = Muted)
+                    Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = "Open attendance details", tint = Muted)
                 }
             }
         }
