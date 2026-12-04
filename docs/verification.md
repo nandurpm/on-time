@@ -9,7 +9,7 @@ Use JDK 17 with Android SDK Platform 35 and Build Tools 35.0.0. Run these comman
 ./gradlew connectedDebugAndroidTest
 ```
 
-The debug APK uses package ID `dev.ontime`, version `4.0.1` and minimum Android 8.0. It uses an Android debug certificate. A release signed with the production identity requires a separate installation if the debug build is already installed. Export a backup before removing the debug build.
+The local default debug APK uses package ID `dev.ontime`, version `5.0.2` and minimum Android 8.0; CI can inject release version metadata. It uses an Android debug certificate. A release signed with the production identity requires a separate installation if the debug build is already installed. Export a backup before removing the debug build.
 
 ## Specification review
 
@@ -18,7 +18,7 @@ The debug APK uses package ID `dev.ontime`, version `4.0.1` and minimum Android 
 | 1–3, 13, 17, 21–24 | Native Compose screens, local onboarding, Room with a durable outbox, build wrapper and GitHub workflows. JVM coverage includes attendance boundaries, reminders and workbook structure. Android coverage exercises Room operations and PDF rendering. |
 | 4–8, 12 | Attendance, late bands, early departure, separate permissions, CL, LOP, OT and C-OFF are stored and calculated locally. The 2027 list has 18 enabled holidays and one disabled bank closing date. Saturday OT remains provisional. C-OFF requires a conversion setting. Correction history is retained. Editing OT independently of punch times still needs a dedicated audit action. |
 | 9–11 | Device biometrics, manual fallback, optional location and offline reminder scheduling are implemented. Verify real fingerprint success, actual GPS fixes and denied permissions, reboot delivery and exact-alarm permission on physical hardware before release. |
-| 14–16, 20 | The dedicated Supabase schema is deployed. SQL checks verified two-user isolation, duplicate retries, preservation of a stale write, the three-correction quota, and deletion of a disposable account. Live GitHub login and cross-device retry and conflict scenarios require GitHub configuration. The conflict screen applies the cloud copy and archives local proposals. If the cloud has no record, the rejected edit can be archived explicitly. |
+| 14–16, 20 | The dedicated Supabase schema is deployed. The correction quota is five per India-time month and the server now enforces the receipt month to prevent client backdating. SQL regression coverage includes isolation, duplicate retries, stale-write preservation, the quota, and backdating; run it only on an isolated test project. Live GitHub login and cross-device retry and conflict scenarios require two configured devices. The conflict screen applies the cloud copy and archives local proposals. If the cloud has no record, the rejected edit can be archived explicitly. |
 | 18 | Release workflow publishes an APK and checksum. The updater checks version, checksum, package and signing identity before invoking Android's installer. A signed update over an earlier production build still requires the persistent signing identity and two signed releases. |
 | 19 | Reports use local records and provide monthly and yearly views and PDF/XLSX exports. Validate the Android save and share pickers with the intended recipient apps on a phone. Restore requires a fresh database and a cloud-linked backup can sync only to its original account. |
 

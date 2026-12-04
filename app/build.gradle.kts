@@ -20,8 +20,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
         // CI injects the exact release values; these defaults keep local builds aligned with v5.
-        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: 5100001
-        versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "5.0.1"
+        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: 5100002
+        versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "5.0.2"
         for (key in listOf("SUPABASE_URL", "SUPABASE_ANON_KEY")) {
             val value = providers.environmentVariable(key).orNull?.takeIf { it.isNotBlank() } ?: providers.gradleProperty(key).orNull ?: cloud.getProperty(key, "")
             require(value.none { it == '"' || it == '\\' || it.isWhitespace() })
@@ -63,8 +63,11 @@ dependencies {
     ksp("androidx.room:room-compiler:2.7.1")
     implementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core-ktx:1.6.1")
     androidTestImplementation("androidx.room:room-testing:2.7.1")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -185,12 +185,10 @@ fun Dashboard(
     )
 
     accessiblePunch?.let { isIn ->
-        AlertDialog(
-            onDismissRequest = { accessiblePunch = null },
-            title = { Text(if (isIn) "Confirm Punch In" else "Confirm Punch Out") },
-            text = { Text("This will record the current time.") },
-            confirmButton = { TextButton(onClick = { accessiblePunch = null; punch(isIn) }) { Text("Confirm") } },
-            dismissButton = { TextButton(onClick = { accessiblePunch = null }) { Text("Cancel") } },
+        PunchConfirmationDialog(
+            isPunchIn = isIn,
+            onDismiss = { accessiblePunch = null },
+            onConfirm = { accessiblePunch = null; punch(isIn) },
         )
     }
 
@@ -361,6 +359,17 @@ fun Dashboard(
             openProfile = openProfile,
         )
     }
+}
+
+@Composable
+internal fun PunchConfirmationDialog(isPunchIn: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isPunchIn) "Confirm Punch In" else "Confirm Punch Out") },
+        text = { Text("This will record the current time.") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Confirm") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

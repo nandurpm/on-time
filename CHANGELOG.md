@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.2
+
+- Keep Home punch recording swipe-only; route the accessible fallback through explicit confirmation and add Compose regression coverage for that flow and switch semantics.
+- Preserve remote attendance-removal conflicts for deliberate review, enforce correction quotas using trusted server receipt months, and add a regression case for client backdating.
+- Run the first encrypted daily backup immediately, surface backup health and retry controls, and retain only the five newest successfully written backup files.
+- Improve narrow-screen History guidance, large-text wrapping, settings/report transitions, and the Profile backup status layout.
+
 ## 5.0.1
 
 - Added dynamic Home announcements for punch-out reminders, holidays, and punch-in availability.

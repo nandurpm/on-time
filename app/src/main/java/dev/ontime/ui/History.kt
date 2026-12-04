@@ -238,6 +238,12 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val scrollDates = maxWidth < 336.dp
                     val gridWidth = maxWidth.coerceAtLeast(336.dp)
+                    if (scrollDates) Text(
+                        "Swipe sideways to see all dates.",
+                        Modifier.padding(horizontal = 4.dp),
+                        color = Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     Column((if (scrollDates) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                         .width(gridWidth)) {
                 Row {
@@ -470,8 +476,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             StatusPill(label(date), tint(date) ?: Blue)
                             val record = byDate[date.toString()]
                             Text(

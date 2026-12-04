@@ -83,10 +83,16 @@ class StoreTest {
         Assert.assertFalse(store.applyRemote("day_void", old.date, body, 49))
         Assert.assertEquals(pendingOut, store.pending().single())
         Assert.assertEquals(completed, db.records().day(old.date))
+        val conflict = store.conflicts.first().single()
+        Assert.assertEquals("day/${old.date}", conflict.stream)
+        Assert.assertEquals("day_void", conflict.kind)
 
-        store.ack(pendingOut.id, 50)
+        store.acceptRemote(conflict.stream)
+        Assert.assertTrue(store.pending().isEmpty())
+        Assert.assertTrue(store.archived.first().any { it.id == pendingOut.id })
+        Assert.assertNull(db.records().day(old.date))
         Assert.assertTrue(store.applyRemote("day_void", old.date, body, 49))
-        Assert.assertEquals(completed, db.records().day(old.date))
+        Assert.assertTrue(store.conflicts.first().isEmpty())
     }
 
     @Test fun monthReplayKeepsClosedLegacyDayButUpgradesOpenDayOnPunchOut() = runBlocking {

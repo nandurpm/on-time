@@ -304,6 +304,10 @@ fun ProfileScreen(
                             "Cloud account" -> {
                                 conflicts.forEach { conflict ->
                                     Text("Concurrent changes · ${conflict.key}")
+                                    if (conflict.kind == "day_void") {
+                                        Text("Cloud removed attendance for ${conflict.key}. Applying the removal deletes the local entry and archives pending edits.",
+                                            color = Muted)
+                                    }
                                     if (conflict.kind == "day" || conflict.kind == "correction") {
                                         val remote =
                                             runCatching { org.json.JSONObject(conflict.payload) }
@@ -322,7 +326,7 @@ fun ProfileScreen(
                                     }
                                     if (conflict.kind == "missing") Text("No cloud record for this edit")
                                     OutlinedButton(onClick = { conflictStream = conflict.stream }) {
-                                        Text("Review conflict")
+                                        Text(if (conflict.kind == "day_void") "Review cloud removal" else "Review conflict")
                                     }
                                 }
                                 blocked.filter { edit -> conflicts.none { it.stream == edit.stream } }.forEach { edit ->
@@ -487,8 +491,12 @@ fun ProfileScreen(
             title = { Text("Resolve sync conflict?") },
             text = {
                 val missing = conflicts.any { it.stream == stream && it.kind == "missing" }
-                Text(if (missing) "This edit remains available in the archive. The unresolved record will be removed from your attendance ledger."
-                    else "The cloud copy replaces this local record. Your pending local edits will be archived for review.")
+                val dayVoid = conflicts.any { it.stream == stream && it.kind == "day_void" }
+                Text(when {
+                    dayVoid -> "The cloud removed this date. Applying the removal deletes its local attendance entry and archives pending edits. Cancel leaves it for review."
+                    missing -> "This edit remains available in the archive. The unresolved record will be removed from your attendance ledger."
+                    else -> "The cloud copy replaces this local record. Your pending local edits will be archived for review."
+                })
             },
             confirmButton = {
                 TextButton(
@@ -499,7 +507,8 @@ fun ProfileScreen(
                         }
                     }
                 ) {
-                    Text("Take cloud copy")
+                    Text(if (conflicts.any { it.stream == stream && it.kind == "day_void" })
+                        "Apply cloud removal" else "Take cloud copy")
                 }
             },
             dismissButton = {
@@ -608,6 +617,8 @@ private fun ProfileEditor(profile: Profile, store: Store, run: RunAction) {
 internal fun BackupControls(store: Store, run: RunAction) {
     val context = LocalContext.current
     var automatic by remember { mutableStateOf(AutomaticBackup.destination(context) != null) }
+    val backupStatus by remember(context) { AutomaticBackup.observeStatus(context) }
+        .collectAsState(initial = AutomaticBackup.status(context))
     var destinationChoice by remember { mutableStateOf("") }
     var pendingPassword by remember { mutableStateOf("") }
     val backupFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -632,6 +643,17 @@ internal fun BackupControls(store: Store, run: RunAction) {
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
     Text("Backups include attendance and saved punch locations. Keep the passphrase to restore on another device.")
     Detail("Automatic backup", if (automatic) "Encrypted daily" else "Off")
+    if (automatic) {
+        val backupMessage = when {
+            backupStatus.error != null -> backupStatus.error
+            backupStatus.lastSuccess != null -> "Last successful backup · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(backupStatus.lastSuccess))}"
+            backupStatus.lastAttempt != null -> "Backup attempt started · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(backupStatus.lastAttempt))}"
+            else -> "Your first encrypted backup is scheduled."
+        }
+        Text(backupMessage, color = if (backupStatus.error != null) Orange else Muted,
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { AutomaticBackup.runNow(context) }) { Text("Create backup now") }
+    }
     OutlinedButton(onClick = { destinationChoice = "Daily backup" }) {
         Text(if (automatic) "Change daily backup settings" else "Set up encrypted daily backup")
     }

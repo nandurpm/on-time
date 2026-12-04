@@ -10,7 +10,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,6 +31,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import android.os.Build
@@ -216,9 +226,13 @@ fun PageTitle(title: String) {
 
 @Composable
 fun Toggle(label: String, value: Boolean, set: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = value, role = Role.Switch, onValueChange = set),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, Modifier.weight(1f))
-        Switch(checked = value, onCheckedChange = set)
+        Switch(checked = value, onCheckedChange = null)
     }
 }
 
@@ -324,7 +338,7 @@ internal fun SettingsSection(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (expanded) tint.copy(alpha = .36f) else Line),
     ) {
-        Column {
+        Column(Modifier.animateContentSize(animationSpec = tween(durationMillis = 180))) {
             Row(
                 Modifier.fillMaxWidth()
                     .semantics { if (!opensPage) stateDescription = if (expanded) "Expanded" else "Collapsed" }
@@ -366,22 +380,31 @@ internal fun SettingsSection(
                     Text(title, color = Ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(description, color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
-                Canvas(Modifier.size(15.dp)) {
+                val arrowRotation by animateFloatAsState(
+                    targetValue = if (opensPage || !expanded) 0f else 180f,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "Settings section arrow",
+                )
+                Canvas(Modifier.size(15.dp).graphicsLayer { rotationZ = arrowRotation }) {
                     val w = size.width
                     val h = size.height
                     val stroke = 1.8.dp.toPx()
-                    val edge = if (expanded) h * .63f else h * .37f
-                    val center = h - edge
                     if (opensPage) {
                         drawLine(tint, Offset(w * .35f, h * .20f), Offset(w * .65f, h * .50f), stroke)
                         drawLine(tint, Offset(w * .65f, h * .50f), Offset(w * .35f, h * .80f), stroke)
                     } else {
-                        drawLine(tint, Offset(w * .15f, edge), Offset(w * .50f, center), stroke)
-                        drawLine(tint, Offset(w * .50f, center), Offset(w * .85f, edge), stroke)
+                        drawLine(tint, Offset(w * .15f, h * .38f), Offset(w * .50f, h * .65f), stroke)
+                        drawLine(tint, Offset(w * .50f, h * .65f), Offset(w * .85f, h * .38f), stroke)
                     }
                 }
             }
-            if (expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = tween(durationMillis = 180)) +
+                    fadeIn(animationSpec = tween(durationMillis = 140)),
+                exit = shrinkVertically(animationSpec = tween(durationMillis = 140)) +
+                    fadeOut(animationSpec = tween(durationMillis = 100)),
+            ) {
                 HorizontalDivider(color = Line)
                 Column(Modifier.fillMaxWidth().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp), content = content)

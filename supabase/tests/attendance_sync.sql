@@ -3,7 +3,8 @@
 begin;
 insert into auth.users (id, aud, role, email) values
   ('789011e4-caa1-4bfd-b097-76c11abe44b1', 'authenticated', 'authenticated', 'ontime-test-a@example.invalid'),
-  ('789011e4-caa1-4bfd-b097-76c11abe44b2', 'authenticated', 'authenticated', 'ontime-test-b@example.invalid');
+  ('789011e4-caa1-4bfd-b097-76c11abe44b2', 'authenticated', 'authenticated', 'ontime-test-b@example.invalid'),
+  ('789011e4-caa1-4bfd-b097-76c11abe44b3', 'authenticated', 'authenticated', 'ontime-test-c@example.invalid');
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '789011e4-caa1-4bfd-b097-76c11abe44b1', true);
 do $$
@@ -13,6 +14,7 @@ declare
   attempt jsonb;
   action_at bigint := (extract(epoch from now()) * 1000)::bigint;
   action_month text := to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM');
+  correction_id uuid;
 begin
   attempt := public.ontime_write('c92f9c66-0524-40b6-aa28-d7c65d4dcaba', 'day', '2027-01-04', 0, payload);
   assert attempt->>'issue' is null, 'Initial punch failed';
@@ -41,6 +43,18 @@ begin
     end;
   end loop;
   assert (select count(*) from public.attendance_records where kind='correction') = 5, 'Correction count mismatch';
+  assert (select count(*) from public.attendance_records where kind='correction'
+    and body->>'serverActionMonth'=to_char(now() at time zone 'Asia/Kolkata','YYYY-MM')) = 5,
+    'Accepted corrections were not assigned a server-trusted quota month';
+  correction_id := gen_random_uuid();
+  attempt := public.ontime_write(correction_id, 'correction', correction_id::text, current_revision,
+    jsonb_build_object('date', '2027-01-04',
+      'day', (select body from public.attendance_records where user_id=auth.uid()
+        and kind='day' and record_key='2027-01-04'),
+      'at', (extract(epoch from timestamptz '2020-01-01 12:00:00+00') * 1000)::bigint,
+      'actionMonth', '2020-01', 'reason', 'Backdated quota test'));
+  assert attempt->>'issue' = 'Monthly correction limit reached',
+    'Backdated correction bypassed the server-side monthly cap';
 end $$;
 select set_config('request.jwt.claim.sub', '789011e4-caa1-4bfd-b097-76c11abe44b2', true);
 do $$
@@ -51,6 +65,7 @@ end $$;
 -- The correction month changes at midnight India time, even when the session
 -- or an Android device's work timezone is still in the previous calendar month.
 set local time zone 'America/Los_Angeles';
+select set_config('request.jwt.claim.sub', '789011e4-caa1-4bfd-b097-76c11abe44b3', true);
 do $$
 declare
   date_key text := '2020-12-30';
@@ -66,14 +81,14 @@ begin
     jsonb_build_object('date', date_key, 'inAt', stamp));
   assert attempt->>'issue' is null, 'Boundary setup failed';
   rev := (attempt->>'revision')::bigint;
-  for n in 0..5 loop
+  for n in 0..1 loop
     correction_id := gen_random_uuid();
     payload := jsonb_build_object('date', date_key,
       'day', jsonb_build_object('date', date_key, 'inAt', stamp + (n + 1) * 60000),
-      'at', case when n < 5 then before_at else after_at end,
-      'actionMonth', case when n < 5 then '2020-12' else '2021-01' end,
+      'at', case when n = 0 then before_at else after_at end,
+      'actionMonth', case when n = 0 then '2020-12' else '2021-01' end,
       'reason', 'Synthetic month boundary');
-    if n = 5 then
+    if n = 1 then
       begin
         perform public.ontime_write(gen_random_uuid(), 'correction', gen_random_uuid()::text, rev,
           payload || '{"actionMonth":"2020-12"}');
@@ -87,9 +102,9 @@ begin
     rev := (attempt->>'revision')::bigint;
   end loop;
   assert (select count(*) from public.attendance_records where kind='correction'
-    and body->>'actionMonth'='2020-12') = 5, 'Previous month lost its five accepted corrections';
+    and body->>'actionMonth'='2020-12') = 1, 'Previous month action metadata was not retained';
   assert (select count(*) from public.attendance_records where kind='correction'
     and body->>'actionMonth'='2021-01') = 1, 'First correction after rollover was not saved';
 end $$;
-select 'passed: isolation, retry, conflict preservation, correction quota and India-time rollover' as result;
+select 'passed: isolation, retry, conflict preservation, server-trusted correction quota and India-time rollover' as result;
 rollback;

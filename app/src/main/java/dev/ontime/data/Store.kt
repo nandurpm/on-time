@@ -407,7 +407,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         if ((dao.revision(voidStream) ?: 0L) >= revision) return true
         val known = dao.revision(stream) ?: 0L
         if (known > voidedRevision) return true // A later replacement or correction already won.
-        if (dao.head(stream) != null) return false // Existing outbox/conflict handling preserves unsynced edits.
+        if (dao.head(stream) != null) {
+            stageConflict("day_void", date, body.toString(), revision)
+            return false
+        }
         val row = dao.day(date)
         if (row != null && (known != voidedRevision || row.inAt != voidedInAt || row.outAt != null)) return true
         if (row != null) {
@@ -489,6 +492,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val stream=when(kind) {
             "correction" -> "day/${JsonParser.parseString(payload).asJsonObject.get("date").asString}"
             "missing" -> key
+            "day_void" -> "day/$key"
             else -> "$kind/$key"
         }
         val previous=dao.conflict(stream)
@@ -505,8 +509,17 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             if(event.kind=="correction") dao.deleteCorrection(event.key)
             dao.remove(event.id)
         }
-        dao.put(Revision(stream,0))
-        if(conflict.kind=="missing") {
+        if (conflict.kind == "day_void") {
+            val date = LocalDate.parse(conflict.key)
+            dao.deleteDay(conflict.key)
+            recalculate(date)
+            require(applyRemoteDayVoid(
+                conflict.key,
+                JsonParser.parseString(conflict.payload).asJsonObject,
+                conflict.revision,
+            ))
+        } else if(conflict.kind=="missing") {
+            dao.put(Revision(stream,0))
             val key=stream.substringAfter('/')
             when(stream.substringBefore('/')) {
                 "day" -> { dao.deleteDay(key); recalculate(LocalDate.parse(key)) }
@@ -515,7 +528,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
                 "leave" -> dao.deleteLeave(key)
                 "setting" -> dao.deleteSetting(key)
             }
-        } else require(applyRemote(conflict.kind,conflict.key,conflict.payload,conflict.revision))
+        } else {
+            dao.put(Revision(stream,0))
+            require(applyRemote(conflict.kind,conflict.key,conflict.payload,conflict.revision))
+        }
         dao.clearConflict(stream)
     }
 
