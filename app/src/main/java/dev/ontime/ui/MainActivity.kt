@@ -38,6 +38,19 @@ typealias RunAction = (String, suspend () -> Unit) -> Unit
 class MainActivity : FragmentActivity() {
     private var updateRequest by mutableIntStateOf(0)
     private var punchRequest by mutableIntStateOf(0)
+    private var noticeForeground by mutableStateOf(false)
+    private var noticeOpen by mutableIntStateOf(0)
+
+    override fun onStart() {
+        super.onStart()
+        noticeOpen++
+        noticeForeground = true
+    }
+
+    override fun onStop() {
+        noticeForeground = false
+        super.onStop()
+    }
 
     private fun consumeShortcut(intent: Intent?) {
         if (intent?.action == PunchTile.OPEN_PUNCH) {
@@ -70,14 +83,14 @@ class MainActivity : FragmentActivity() {
             OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true") {
                 val background = Paper.toArgb()
                 SideEffect { window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background)) }
-                App(this, store, settings, updateRequest, punchRequest)
+                App(this, store, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
             }
         }
     }
 }
 
 @Composable
-private fun App(activity: FragmentActivity, store: Store, settings: Map<String, String>, updateRequest: Int, punchRequest: Int) {
+private fun App(activity: FragmentActivity, store: Store, settings: Map<String, String>, updateRequest: Int, punchRequest: Int, noticeForeground: Boolean, noticeOpen: Int) {
     val onboarding = remember { activity.getSharedPreferences("welcome", 0) }
     var welcomed by remember { mutableStateOf(onboarding.getBoolean("done", false)) }
     var page by rememberSaveable { mutableStateOf("Home") }
@@ -110,6 +123,7 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
             }
         }
     }
+    DailyNotice(activity, noticeForeground, noticeOpen, welcomed && page == "Home" && !active)
     BackHandler(enabled = welcomed && page != "Home") { page = "Home" }
     val tabState = rememberSaveableStateHolder()
     val pages = listOf("Home", "History", "Reports", "Profile")
