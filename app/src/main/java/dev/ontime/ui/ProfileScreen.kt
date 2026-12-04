@@ -644,13 +644,16 @@ internal fun BackupControls(store: Store, run: RunAction) {
     Text("Backups include attendance and saved punch locations. Keep the passphrase to restore on another device.")
     Detail("Automatic backup", if (automatic) "Encrypted daily" else "Off")
     if (automatic) {
+        val backupError = backupStatus.error
+        val lastSuccess = backupStatus.lastSuccess
+        val lastAttempt = backupStatus.lastAttempt
         val backupMessage = when {
-            backupStatus.error != null -> backupStatus.error
-            backupStatus.lastSuccess != null -> "Last successful backup · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(backupStatus.lastSuccess))}"
-            backupStatus.lastAttempt != null -> "Backup attempt started · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(backupStatus.lastAttempt))}"
+            backupError != null -> backupError
+            lastSuccess != null -> "Last successful backup · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(lastSuccess))}"
+            lastAttempt != null -> "Backup attempt started · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(lastAttempt))}"
             else -> "Your first encrypted backup is scheduled."
         }
-        Text(backupMessage, color = if (backupStatus.error != null) Orange else Muted,
+        Text(backupMessage, color = if (backupError != null) Orange else Muted,
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { AutomaticBackup.runNow(context) }) { Text("Create backup now") }
     }
