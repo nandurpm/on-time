@@ -58,3 +58,9 @@ internal val bundledHolidayPacks = mapOf(
         Holiday("2027-08-25", "Krishna Jayanthi"),
     )).sortedBy { it.date },
 )
+
+internal fun needsHolidayReview(year: Int, holidays: List<Holiday>): Boolean {
+    val known = holidays.mapTo(mutableSetOf()) { it.date }
+    val pack = bundledHolidayPacks[year]
+    return pack?.any { it.date !in known } ?: known.none { it.startsWith("$year-") }
+}

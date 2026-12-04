@@ -59,6 +59,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         consumeShortcut(intent)
         UpdateAlerts.schedule(this)
+        dev.ontime.device.HolidayReviewWorker.schedule(this)
         val store = Store.get(this)
         Reminders.schedule(this)
         androidx.work.WorkManager.getInstance(this).cancelUniqueWork("on-time-monthly-report")

@@ -35,7 +35,13 @@ android {
             keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
         }
     }
-    buildTypes { release { signingConfig = signingConfigs.findByName("production") } }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("production")
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

@@ -292,6 +292,31 @@ class StoreTest {
         Assert.assertEquals(epoch(current), row.outAt)
     }
 
+    @Test fun correctedOffDayCanChangeExtraWorkClassification() = runBlocking {
+        current = LocalDateTime.parse("2026-12-07T08:15")
+        val date = "2026-12-06"
+        val arrival = epoch(LocalDateTime.parse("${date}T14:00"))
+        val departure = epoch(LocalDateTime.parse("${date}T18:00"))
+        store.correct(date, arrival, departure, "Recorded missing holiday shift", "OT")
+        Assert.assertEquals(240, store.days.first().single().otMinutes)
+        store.correct(date, arrival, departure, "Choose compensatory time", "C-OFF")
+        val row = store.days.first().single()
+        Assert.assertEquals(0, row.otMinutes)
+        Assert.assertEquals("C-OFF", row.extraWork)
+    }
+
+    @Test fun stagedConflictDoesNotPreventApplyingAnIndependentRecord() = runBlocking {
+        store.setting("annualCL", "12")
+        val gson = com.google.gson.Gson()
+        val competing = gson.toJson(Setting("annualCL", "16"))
+        Assert.assertFalse(store.applyRemote("setting", "annualCL", competing, 10))
+        Assert.assertTrue(store.applyRemote("setting", "breakMinutes", gson.toJson(Setting("breakMinutes", "15")), 11))
+        Assert.assertEquals("15", store.settings.first()["breakMinutes"])
+        Assert.assertEquals("12", store.settings.first()["annualCL"])
+        store.acceptRemote("setting/annualCL")
+        Assert.assertEquals("16", store.settings.first()["annualCL"])
+    }
+
     @Test fun quarantinedEditDoesNotBlockAnotherStream() = runBlocking {
         store.setting("annualCL", "12")
         store.setting("breakMinutes", "10")

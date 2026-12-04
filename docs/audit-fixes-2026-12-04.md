@@ -15,4 +15,4 @@ For release verification, test the daily backup with the Android document provid
 
 Add **ON TIME Punch** in Android’s Quick Settings editor. It opens Home for the regular swipe and verification flow.
 
-Remaining design work includes broader ViewModel and Store refactoring, release minification with backup and sync compatibility tests, and notification delivery for future holiday packs. The holiday reminder in this change appears in Work calendar.
+Remaining design work includes broader ViewModel and Store refactoring, runtime compatibility tests for the minified build, and physical-device checks for holiday reminder delivery. The holiday reminder appears in Work calendar and can send one notification per year from October onwards.
