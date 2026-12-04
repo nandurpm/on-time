@@ -49,15 +49,11 @@ def screenshot(name):
     (out / (name + '.png')).write_bytes(run('exec-out', 'screencap', '-p'))
 
 def check_release():
-    url = 'https://api.github.com/repos/nandurpm/on-time/releases/tags/v4.0.1'
-    for _ in range(65):
-        published = subprocess.run(['curl', '-fsSL', '--max-time', '12', url], stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, check=False)
-        if published.returncode == 0 and not json.loads(published.stdout)['draft']:
-            break
-        time.sleep(10)
-    else:
-        raise RuntimeError('v4.0.1 publication did not complete during this test')
+    url = 'https://github.com/nandurpm/on-time/releases/download/v4.0.1/ON-TIME.apk.sha256'
+    expected = b'b36181b696ebb501887fc4b5c94f22274d7c045092b5e69caa98f06567763f76'
+    actual = subprocess.check_output(['curl', '-fsSL', '--max-time', '35', url]).split()[0]
+    if actual != expected:
+        raise RuntimeError('Published checksum does not match the signed candidate')
 
     run('shell', 'input', 'keyevent', '224')
     run('shell', 'wm', 'dismiss-keyguard')
@@ -83,6 +79,7 @@ def check_release():
         raise RuntimeError('Update popup showed an unexpected version')
     screenshot('ON-TIME-v4.0.1-Update-Popup')
     print('The v3.1.0 popup advertised v4.0.1.', flush=True)
+    click('Later')
     click('Download update')
     if not node('Install update', attempts=12):
         screenshot('ON-TIME-v4.0.1-Download-Diagnostics')
