@@ -32,7 +32,12 @@ import org.json.JSONObject
 
 @Composable
 fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunAction, initialDate: String? = null) {
-    val clockFormat = clockFormatFor(LocalContext.current)
+    val context = LocalContext.current
+    val clockFormat = clockFormatFor(context)
+    val installedOn = remember(context, zone) {
+        val installedAt = context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
+        Instant.ofEpochMilli(installedAt).atZone(zone).toLocalDate()
+    }
     fun displayTime(epoch: Long?, workZone: ZoneId) = formatPunchTime(epoch, workZone, clockFormat)
     val currentTime by produceState(Instant.now()) {
         while (true) {
@@ -55,9 +60,14 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val leaveMap = leaves.groupBy { it.date }
     val workdays = (settings["workingDays"] ?: "1,2,3,4,5,6").split(",").map(String::trim)
     val dates = (1..month.lengthOfMonth()).map { month.atDay(it) }
+    val trackingStart = remember(installedOn, all, leaves) {
+        val earliestRecord = all.minOfOrNull { it.date }
+        val earliestLeave = leaves.minOfOrNull { it.date }
+        minOf(earliestRecord ?: installedOn.toString(), earliestLeave ?: installedOn.toString(), installedOn.toString())
+    }
     fun isAbsent(date: LocalDate): Boolean {
         val key = date.toString()
-        return date < today && key !in byDate && key !in leaveMap && key !in holidayMap &&
+        return date < today && key >= trackingStart && key !in byDate && key !in leaveMap && key !in holidayMap &&
             date.dayOfWeek.value.toString() in workdays
     }
     fun label(date: LocalDate): String {
