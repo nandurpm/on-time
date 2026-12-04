@@ -198,7 +198,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     }
     LazyColumn(
         state = if (entryDetails) detailState else if (calendar) calendarState else entriesState,
-        Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

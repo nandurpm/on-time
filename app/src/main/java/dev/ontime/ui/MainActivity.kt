@@ -8,7 +8,9 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.luminance
@@ -155,10 +157,19 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
                                 val icon = when (i) {
                                     0 -> Icons.Outlined.Home
                                     1 -> Icons.Outlined.DateRange
-                                    2 -> Icons.AutoMirrored.Outlined.List
-                                    else -> Icons.Outlined.Person
+                                    3 -> Icons.Outlined.Person
+                                    else -> null
                                 }
-                                Icon(icon, contentDescription = null)
+                                if (icon == null) {
+                                    val tint = LocalContentColor.current
+                                    Canvas(Modifier.size(24.dp)) {
+                                        listOf(.34f, .55f, .78f).forEachIndexed { index, height ->
+                                            val x = size.width * (.22f + index * .28f)
+                                            drawLine(tint, Offset(x, size.height * (1f - height)),
+                                                Offset(x, size.height * .88f), 2.5.dp.toPx(), StrokeCap.Round)
+                                        }
+                                    }
+                                } else Icon(icon, contentDescription = null)
                             },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             colors = NavigationBarItemDefaults.colors(

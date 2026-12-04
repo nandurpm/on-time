@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.horizontalScroll
@@ -170,7 +171,7 @@ fun Dashboard(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BrandHeader {
-            TextButton(onClick = openProfile, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+            IconButton(onClick = openProfile, modifier = Modifier.semantics { contentDescription = "Open profile" }) {
                 ProfileAvatar(profile, 32.dp)
             }
         }
@@ -256,6 +257,7 @@ fun Dashboard(
                     punchLabel,
                     if (isPunchIn) PunchSwipeKind.IN else PunchSwipeKind.OUT,
                     enabled,
+                    saving = busy && !verifying,
                     onAccessiblePunch = { accessiblePunch = isPunchIn },
                 ) {
                     punch(isPunchIn)

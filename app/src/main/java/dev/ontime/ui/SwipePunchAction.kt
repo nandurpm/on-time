@@ -68,6 +68,7 @@ internal fun SwipePunchAction(
     label: String,
     kind: PunchSwipeKind,
     enabled: Boolean,
+    saving: Boolean = false,
     onAccessiblePunch: () -> Unit,
     onPunch: () -> Unit,
 ) {
@@ -81,9 +82,11 @@ internal fun SwipePunchAction(
     val colors = MaterialTheme.colorScheme
     val punchColors = punchSwipeColors(kind, dark = colors.surface.luminance() < .5f)
     val settled by animateFloatAsState(progress, label = "Punch handle")
+    val dragOffset = if (progress > 0f) progress else settled
     val ready = punchSwipeComplete(progress)
     val action = label.lowercase(Locale.ENGLISH)
     val hint = when {
+        saving -> "Saving…"
         !enabled -> "Swipe unavailable"
         ready -> "Release to $action"
         progress > 0f -> "${(progress * 100).roundToInt()}% · Keep swiping"
@@ -130,7 +133,7 @@ internal fun SwipePunchAction(
                 val width = (maxWidth - handle).coerceAtLeast(0.dp)
                 if (progress > 0f) {
                     Box(Modifier.align(Alignment.CenterStart)
-                        .width(handle + width * settled).height(handle)
+                        .width(handle + width * dragOffset).height(handle)
                         .background(punchColors.handle.copy(alpha = .16f), shape))
                 }
                 SwipeArrow(
@@ -146,7 +149,7 @@ internal fun SwipePunchAction(
                 )
 
                 Surface(
-                    modifier = Modifier.align(Alignment.CenterStart).offset(x = width * settled).size(handle),
+                    modifier = Modifier.align(Alignment.CenterStart).offset(x = width * dragOffset).size(handle),
                     shape = RoundedCornerShape(19.dp),
                     color = when {
                         !enabled -> colors.surface
@@ -160,13 +163,13 @@ internal fun SwipePunchAction(
                 ) {
                     val tint = LocalContentColor.current
                     Box(contentAlignment = Alignment.Center) {
-                        SwipeArrow(tint, rtl, Modifier.size(23.dp))
+                        PunchDirectionIcon(tint, rtl, kind, Modifier.size(24.dp))
                     }
                 }
             }
         }
         if (enabled) TextButton(onClick = onAccessiblePunch, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("Confirm $label with a tap")
+            Text("$label with confirmation")
         }
     }
 }
@@ -183,5 +186,26 @@ private fun SwipeArrow(tint: Color, rtl: Boolean, modifier: Modifier) {
         drawLine(tint, Offset(w * tail, h * .5f), Offset(w * tip, h * .5f), stroke)
         drawLine(tint, Offset(w * elbow, h * .28f), Offset(w * tip, h * .5f), stroke)
         drawLine(tint, Offset(w * tip, h * .5f), Offset(w * elbow, h * .72f), stroke)
+    }
+}
+
+@Composable
+private fun PunchDirectionIcon(tint: Color, rtl: Boolean, kind: PunchSwipeKind, modifier: Modifier) {
+    Canvas(modifier) {
+        val entranceOnLeft = (kind == PunchSwipeKind.IN) != rtl
+        val leftEdge = if (entranceOnLeft) .43f else .57f
+        val backEdge = if (entranceOnLeft) .83f else .17f
+        val stroke = 2.dp.toPx()
+        val top = size.height * .18f
+        val bottom = size.height * .82f
+        drawLine(tint, Offset(size.width * leftEdge, top), Offset(size.width * backEdge, top), stroke)
+        drawLine(tint, Offset(size.width * backEdge, top), Offset(size.width * backEdge, bottom), stroke)
+        drawLine(tint, Offset(size.width * backEdge, bottom), Offset(size.width * leftEdge, bottom), stroke)
+        val from = size.width * if (rtl) .89f else .11f
+        val to = size.width * if (rtl) .33f else .67f
+        val shoulder = size.width * .50f
+        drawLine(tint, Offset(from, center.y), Offset(to, center.y), stroke)
+        drawLine(tint, Offset(shoulder, size.height * .34f), Offset(to, center.y), stroke)
+        drawLine(tint, Offset(shoulder, size.height * .66f), Offset(to, center.y), stroke)
     }
 }
