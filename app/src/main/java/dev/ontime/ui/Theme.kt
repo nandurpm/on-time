@@ -178,6 +178,13 @@ fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun Detail(label: String, value: String) {
+    if (LocalDensity.current.fontScale >= 1.4f) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = Muted)
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = Ink)
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,

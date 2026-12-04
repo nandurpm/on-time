@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -69,14 +70,14 @@ class MainActivity : FragmentActivity() {
             OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true") {
                 val background = Paper.toArgb()
                 SideEffect { window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background)) }
-                App(this, store, updateRequest, punchRequest)
+                App(this, store, settings, updateRequest, punchRequest)
             }
         }
     }
 }
 
 @Composable
-private fun App(activity: FragmentActivity, store: Store, updateRequest: Int, punchRequest: Int) {
+private fun App(activity: FragmentActivity, store: Store, settings: Map<String, String>, updateRequest: Int, punchRequest: Int) {
     val onboarding = remember { activity.getSharedPreferences("welcome", 0) }
     var welcomed by remember { mutableStateOf(onboarding.getBoolean("done", false)) }
     var page by rememberSaveable { mutableStateOf("Home") }
@@ -110,6 +111,7 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int, pu
         }
     }
     BackHandler(enabled = welcomed && page != "Home") { page = "Home" }
+    val tabState = rememberSaveableStateHolder()
     val pages = listOf("Home", "History", "Reports", "Profile")
     Scaffold(
         containerColor = Paper,
@@ -133,11 +135,11 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int, pu
                             },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Blue,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 selectedTextColor = Ink,
                                 unselectedIconColor = Muted,
                                 unselectedTextColor = Muted,
-                                indicatorColor = PaleBlue,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                             ),
                         )
                     }
@@ -162,22 +164,22 @@ private fun App(activity: FragmentActivity, store: Store, updateRequest: Int, pu
                     }
                 }
             } else {
-                val settings by store.settings.collectAsState(initial = emptyMap())
-                val zone =
-                    remember(settings["timezone"]) {
-                        runCatching { ZoneId.of(settings["timezone"] ?: "Asia/Kolkata") }
-                            .getOrDefault(ZoneId.of("Asia/Kolkata"))
-                    }
-                Crossfade(page, label = "App tab") { target ->
-                when (target) {
-                    "Home" -> Dashboard(activity, store, settings, zone, active, run) { date ->
-                        historyDate = date
-                        page = "History"
-                    }
-                    "History" -> History(store, settings, zone, run, historyDate)
-                    "Reports" -> ReportsScreen(store)
-                    else -> ProfileScreen(activity, store, settings, run)
+                val zone = remember(settings["timezone"]) {
+                    runCatching { ZoneId.of(settings["timezone"] ?: "Asia/Kolkata") }
+                        .getOrDefault(ZoneId.of("Asia/Kolkata"))
                 }
+                Crossfade(page, label = "App tab") { target ->
+                    tabState.SaveableStateProvider(target) {
+                        when (target) {
+                            "Home" -> Dashboard(activity, store, settings, zone, active, run) { date ->
+                                historyDate = date
+                                page = "History"
+                            }
+                            "History" -> History(store, settings, zone, run, historyDate) { historyDate = null }
+                            "Reports" -> ReportsScreen(store)
+                            else -> ProfileScreen(activity, store, settings, run)
+                        }
+                    }
                 }
             }
         }
