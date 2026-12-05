@@ -33,6 +33,33 @@ import org.junit.runner.RunWith
 class AccessibilityUiTest {
     @get:Rule val composeRule = createComposeRule()
 
+    @Test fun dailyNoticeFallsBackOfflineAndOnlyShowsOncePerDate() {
+        val base = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val context = object : android.content.ContextWrapper(base) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("daily_notice_instrumentation", mode)
+        }
+        val prefs = context.getSharedPreferences("daily_notice", android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val date = mutableStateOf(java.time.LocalDate.of(2026, 12, 5))
+        val opening = mutableIntStateOf(0)
+        try {
+            composeRule.setContent {
+                OnTimeTheme {
+                    DailyNoticeDialog(context, true, opening.intValue, true, date.value, { date.value }) { null }
+                }
+            }
+            composeRule.onNodeWithText("ON TIME daily notice").assertExists()
+            composeRule.onNodeWithText("Close").performClick()
+            composeRule.runOnIdle { opening.intValue++ }
+            composeRule.onNodeWithText("ON TIME daily notice").assertDoesNotExist()
+            composeRule.runOnIdle { date.value = date.value.plusDays(1) }
+            composeRule.onNodeWithText("ON TIME daily notice").assertExists()
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun settingsToggleExposesSwitchRoleAndChangesFromItsLabel() {
         val checked = mutableStateOf(false)
         composeRule.setContent {

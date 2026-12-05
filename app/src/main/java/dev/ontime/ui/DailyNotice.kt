@@ -31,18 +31,32 @@ import androidx.compose.ui.window.Dialog
 import dev.ontime.device.DailyNoticeSource
 import dev.ontime.device.noticeDate
 import java.time.Instant
+import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun DailyNotice(context: Context, foreground: Boolean, open: Int, enabled: Boolean) {
-    val preferences = remember(context) { context.getSharedPreferences("daily_notice", Context.MODE_PRIVATE) }
     val day by produceState(noticeDate(Instant.now()), foreground) {
         while (foreground) {
             value = noticeDate(Instant.now())
             delay(1_000)
         }
     }
+    DailyNoticeDialog(context, foreground, open, enabled, day, { noticeDate(Instant.now()) }, DailyNoticeSource::load)
+}
+
+@Composable
+internal fun DailyNoticeDialog(
+    context: Context,
+    foreground: Boolean,
+    open: Int,
+    enabled: Boolean,
+    day: LocalDate,
+    currentDay: () -> LocalDate,
+    loadImage: suspend () -> Bitmap?,
+) {
+    val preferences = remember(context) { context.getSharedPreferences("daily_notice", Context.MODE_PRIVATE) }
     var image by remember(day) { mutableStateOf<Bitmap?>(null) }
     var displayed by remember(day) { mutableStateOf(false) }
     LaunchedEffect(foreground, open, enabled, day) {
@@ -52,8 +66,8 @@ internal fun DailyNotice(context: Context, foreground: Boolean, open: Int, enabl
         }
         val today = day.toString()
         if (preferences.getString("shown_on", null) == today) return@LaunchedEffect
-        val bitmap = withTimeoutOrNull(5_000) { DailyNoticeSource.load() }
-        if (noticeDate(Instant.now()) != day) return@LaunchedEffect
+        val bitmap = withTimeoutOrNull(5_000) { loadImage() }
+        if (currentDay() != day) return@LaunchedEffect
         image = bitmap
         preferences.edit().putString("shown_on", today).apply()
         displayed = true

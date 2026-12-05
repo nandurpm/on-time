@@ -11,6 +11,12 @@ val cloud = Properties().apply {
     file("cloud.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
+val localVersionName = providers.fileContents(rootProject.layout.projectDirectory.file(".github/release-version"))
+    .asText.get().trim().removePrefix("v")
+val localVersionParts = localVersionName.split('.').map(String::toInt)
+val localVersionCode = 100_000 + localVersionParts[0] * 1_000_000 +
+    localVersionParts[1] * 1_000 + localVersionParts[2]
+
 android {
     namespace = "dev.ontime"
     compileSdk = 35
@@ -19,9 +25,9 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        // CI injects the exact release values; these defaults keep local builds aligned with v5.
-        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: 5100003
-        versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "5.0.3"
+        // CI injects the exact release values; local builds use the repository release marker.
+        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: localVersionCode
+        versionName = providers.environmentVariable("VERSION_NAME").orNull ?: localVersionName
         for (key in listOf("SUPABASE_URL", "SUPABASE_ANON_KEY")) {
             val value = providers.environmentVariable(key).orNull?.takeIf { it.isNotBlank() } ?: providers.gradleProperty(key).orNull ?: cloud.getProperty(key, "")
             require(value.none { it == '"' || it == '\\' || it.isWhitespace() })
