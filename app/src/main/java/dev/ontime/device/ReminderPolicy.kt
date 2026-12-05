@@ -10,6 +10,8 @@ import com.google.gson.JsonParser
 import dev.ontime.data.Day
 import dev.ontime.domain.PunchShift
 import dev.ontime.domain.SECOND_SHIFT_WORK_MINUTES
+import dev.ontime.domain.SCHEDULED_SECOND_SHIFT
+import dev.ontime.domain.secondShiftFullDayTarget
 
 internal enum class Reminder(val label: String, val defaultTime: String, val defaultEnabled: Boolean = true) {
     FIRST("Morning reminder", "08:05"), URGENT("Urgent morning reminder", "08:12"),
@@ -85,6 +87,11 @@ internal fun secondShiftReminderInstant(day: Day): Instant? {
     if (!day.secondShift) return null
     val rules = JsonParser.parseString(day.rules).asJsonObject
     if (rules.get("punchShift")?.asString == PunchShift.SECOND_SHIFT.name) {
+        if (rules.get(SCHEDULED_SECOND_SHIFT)?.asString == "true") {
+            val zone = ZoneId.of(day.zone)
+            val target = secondShiftFullDayTarget(arrival.atZone(zone).toLocalTime())
+            return LocalDate.parse(day.date).atTime(target).atZone(zone).toInstant()
+        }
         return secondShiftTarget(arrival, rules.get("breakMinutes")?.asString?.toIntOrNull() ?: 0)
     }
     // Preserve the applicable policy for open records created before shift selection existed.

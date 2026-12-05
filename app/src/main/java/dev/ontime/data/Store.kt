@@ -144,19 +144,21 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val policy = policy(v, date)
         val special = day.isHoliday || date.dayOfWeek !in policy.workingDays
         val arrival = at(now, zone(v)).toLocalTime()
-        require(special || !isAfterPunchInCutoff(arrival, policy.latestStart)) {
-            "Normal Punch In closes at ${policy.latestStart}."
+        val cutoff = punchInCutoff(policy.latestStart)
+        require(special || !isAfterPunchInCutoff(arrival, cutoff)) {
+            "Normal Punch In closes at $cutoff."
         }
         require(if (special) extraWork in setOf("OT", "C-OFF") else extraWork.isEmpty()) {
             "Choose OT or C-OFF for this extra workday."
         }
-        val needsChoice = !special && requiresShiftChoice(arrival)
+        val needsChoice = !special && requiresShiftChoice(arrival, cutoff)
         require(if (needsChoice) shift != PunchShift.REGULAR else shift == PunchShift.REGULAR) {
             "Punch In crossed a shift cutoff. Swipe Punch In again to choose the correct shift."
         }
         val snap:Map<String,String> = json.fromJson(day.rules,settingsType)
+        val shiftRules = snap + ("punchShift" to shift.name)
         val row = day.copy(inLocation = encode(location), extraWork = extraWork,
-            rules = json.toJson(snap + ("punchShift" to shift.name)))
+            rules = json.toJson(if (shift == PunchShift.SECOND_SHIFT) shiftRules + (SCHEDULED_SECOND_SHIFT to "true") else shiftRules))
         dao.put(row)
         recalculate(date)
         enqueuePunch(requireNotNull(dao.day(row.date)))
@@ -177,9 +179,13 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(special || classification.isEmpty())
         require(!special || permissionMinutes==0)
         // Verification can finish after the shift ends. No permission is needed then.
-        val chosenWindowShift = rules["punchShift"] in setOf(PunchShift.HALF_DAY.name,PunchShift.SECOND_SHIFT.name)
-        val departure = at(now, ZoneId.of(row.zone))
-        val appliedMinutes=if (chosenWindowShift || departure.toLocalDate() != date || departure.toLocalTime() >= p.end(date)) 0 else permissionMinutes
+        val shift = rules["punchShift"]?.let { PunchShift.valueOf(it) }
+        val zone = ZoneId.of(row.zone)
+        val departure = at(now, zone)
+        val arrival = at(requireNotNull(row.inAt), zone).toLocalTime()
+        val target = permissionTarget(rules, shift, arrival, p.end(date))
+        val appliedMinutes = if (target == null || departure.toLocalDate() != date ||
+            departure.toLocalTime() >= target) 0 else permissionMinutes
         dao.put(row.copy(outAt=now,outLocation=encode(location),permissionMinutes=appliedMinutes,
             extraWork=classification,rules=if(rules===previousRules) row.rules else json.toJson(rules)))
         recalculate(date)
@@ -195,6 +201,13 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val stream="day/${row.date}"
         dao.enqueue(Mutation(id=event.id,kind="day",key=row.date,stream=stream,payload=payload.toString(),baseRevision=dao.revision(stream) ?: 0))
     }
+
+    private fun permissionTarget(rules: Map<String, String>, shift: PunchShift?, arrival: LocalTime, regularEnd: LocalTime): LocalTime? =
+        when (shift) {
+            PunchShift.SECOND_SHIFT -> if (rules[SCHEDULED_SECOND_SHIFT] == "true") secondShiftFullDayTarget(arrival) else null
+            PunchShift.HALF_DAY -> null
+            else -> regularEnd
+        }
 
     /** Rebuild a calendar month in date order so backdated corrections allocate grace fairly. */
     private suspend fun recalculate(date:LocalDate, reassessPermissionFor:String?=null) {
@@ -216,12 +229,16 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             // Replay requests by work date so independent offline claims converge.
             val requestedMinutes = v["unappliedPermissionMinutes"]?.toIntOrNull() ?: row.permissionMinutes
             val requested = Permission.values().firstOrNull { it.minutes == requestedMinutes }
+            val shift = v["punchShift"]?.let { PunchShift.valueOf(it) }
+            val target = permissionTarget(v, shift, start.toLocalTime(), p.end(day))
             val permission = requested?.takeIf {
-                end != null && !overnight && it in AttendanceEngine.eligiblePermissions(day, end.toLocalTime(), used, p)
+                end != null && !overnight && target != null &&
+                    it in AttendanceEngine.eligiblePermissions(end.toLocalTime(), target, used)
             }
             val extra=when(row.extraWork) { "OT" -> ExtraWork.OT; "C-OFF" -> ExtraWork.C_OFF; else -> null }
-            val shift = v["punchShift"]?.let { PunchShift.valueOf(it) }
-            val result=AttendanceEngine.evaluate(day,start.toLocalTime(),end?.toLocalTime(),used,p,row.isHoliday,permission,extra,shift,elapsed.takeIf { shift != null || overnight },overnight)
+            val result = AttendanceEngine.evaluate(day, start.toLocalTime(), end?.toLocalTime(), used, p,
+                row.isHoliday, permission, extra, shift, elapsed.takeIf { shift != null || overnight }, overnight,
+                scheduledSecondShift = v[SCHEDULED_SECOND_SHIFT] == "true")
             require(result.status!=DayStatus.BLOCKED) { "Normal Punch In closes at ${p.latestStart}." }
             val conversion=v["coffMinutesPerDay"]?.toIntOrNull()
             val credits=if(extra==ExtraWork.C_OFF && conversion!=null && conversion>0)

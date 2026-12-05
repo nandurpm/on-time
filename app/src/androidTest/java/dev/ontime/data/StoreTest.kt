@@ -169,18 +169,38 @@ class StoreTest {
     }
 
     @Test fun chosenSecondShiftSurvivesStoreReplay() = runBlocking {
-        current = LocalDateTime.parse("2026-12-03T11:40")
+        current = LocalDateTime.parse("2026-12-03T11:45")
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
-        store.punchIn(shift=dev.ontime.domain.PunchShift.SECOND_SHIFT)
+        store.punchIn(shift = dev.ontime.domain.PunchShift.SECOND_SHIFT)
         val initial = store.days.first().single()
         Assert.assertTrue(initial.secondShift)
-        Assert.assertTrue(initial.rules.contains("SECOND_SHIFT"))
-        current = LocalDateTime.parse("2026-12-03T17:00")
+        current = LocalDateTime.parse("2026-12-03T16:59")
         store.punchOut()
-        Assert.assertEquals("HALF_DAY",store.days.first().single().status)
-        current = LocalDateTime.parse("2026-12-03T20:00")
-        store.correct(initial.date,requireNotNull(initial.inAt),epoch(current.withHour(19).withMinute(55)),"Verified departure")
-        Assert.assertEquals("FULL_DAY",store.days.first().single().status)
+        Assert.assertEquals("ABSENT", store.days.first().single().status)
+
+        current = LocalDateTime.parse("2026-12-03T20:45")
+        store.correct(initial.date, requireNotNull(initial.inAt), epoch(current.minusMinutes(1)), "Verified departure")
+        Assert.assertEquals("HALF_DAY", store.days.first().single().status)
+        store.correct(initial.date, requireNotNull(initial.inAt), epoch(current), "Verified final departure")
+        Assert.assertEquals("FULL_DAY", store.days.first().single().status)
+    }
+
+    @Test fun secondShiftPermissionIsConsumedOnceAcrossWorkdays() = runBlocking {
+        current = LocalDateTime.parse("2026-12-03T10:45")
+        store.punchIn(shift = dev.ontime.domain.PunchShift.SECOND_SHIFT)
+        current = LocalDateTime.parse("2026-12-03T17:45")
+        store.punchOut(permissionMinutes = 120)
+
+        current = LocalDateTime.parse("2026-12-04T12:30")
+        store.punchIn(shift = dev.ontime.domain.PunchShift.SECOND_SHIFT)
+        current = LocalDateTime.parse("2026-12-04T18:45")
+        store.punchOut(permissionMinutes = 120)
+
+        val rows = store.days.first().associateBy { it.date }
+        Assert.assertEquals(120, rows.getValue("2026-12-03").permissionMinutes)
+        Assert.assertEquals("FULL_DAY", rows.getValue("2026-12-03").status)
+        Assert.assertEquals(0, rows.getValue("2026-12-04").permissionMinutes)
+        Assert.assertEquals("HALF_DAY", rows.getValue("2026-12-04").status)
     }
 
     @Test fun failedOrFutureCorrectionsRollBackAndLimitIsAtomic() = runBlocking {

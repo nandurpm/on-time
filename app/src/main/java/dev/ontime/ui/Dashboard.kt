@@ -32,7 +32,12 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import dev.ontime.data.*
 import dev.ontime.device.*
+import dev.ontime.domain.AttendanceEngine
 import dev.ontime.domain.AttendancePolicy
+import dev.ontime.domain.MonthlyUsage
+import dev.ontime.domain.SCHEDULED_SECOND_SHIFT
+import dev.ontime.domain.punchInCutoff
+import dev.ontime.domain.secondShiftFullDayTarget
 import dev.ontime.domain.PunchShift
 import dev.ontime.domain.isAfterPunchInCutoff
 import dev.ontime.domain.requiresShiftChoice
@@ -94,7 +99,7 @@ fun Dashboard(
     val start = rule(if (saturday) "saturdayStart" else "weekdayStart", "08:15")
     val end =
         rule(if (saturday) "saturdayEnd" else "weekdayEnd", if (saturday) "15:30" else "17:00")
-    val middayCutoff = LocalTime.parse(rule("latestStart", "12:30"))
+    val middayCutoff = punchInCutoff(LocalTime.parse(rule("latestStart", "12:30")))
     val punchInBlockedReason = when {
         leaves.any { it.date == today.toString() && it.halfDays == 2 } -> "Full-day leave is recorded for today."
         !off && isAfterPunchInCutoff(now.toLocalTime(), middayCutoff) ->
@@ -107,17 +112,22 @@ fun Dashboard(
     var permission by remember(today) { mutableIntStateOf(0) }
     var extra by remember(today, day?.extraWork) { mutableStateOf(day?.extraWork.orEmpty()) }
     var verifying by remember { mutableStateOf(false) }
-    val permissionsLeft = listOf(60, 120).filter { n -> monthly.none { it.permissionMinutes == n } }
+    val usedPermissions = MonthlyUsage(
+        oneHour = monthly.any { it.permissionMinutes == 60 },
+        twoHours = monthly.any { it.permissionMinutes == 120 },
+    )
     val savedShift = storedRules?.optString("punchShift")
     val chosenShift = savedShift == PunchShift.SECOND_SHIFT.name || savedShift == PunchShift.HALF_DAY.name
     val target = day?.let(::secondShiftReminderInstant)
-    val remainingToShiftEnd = Duration.between(now.toLocalTime(), LocalTime.parse(end))
-    val beforeShiftEnd = !remainingToShiftEnd.isNegative && !remainingToShiftEnd.isZero
-    val available = if (chosenShift || !beforeShiftEnd) {
-        emptyList()
-    } else {
-        permissionsLeft.filter { remainingToShiftEnd <= Duration.ofMinutes(it.toLong()) }
-    }
+    val scheduledSecondShift = target != null && storedRules?.optBoolean(SCHEDULED_SECOND_SHIFT) == true
+    val regularEnd = LocalTime.parse(end)
+    val beforeShiftEnd = now.toLocalTime() < regularEnd
+    val available = when {
+        scheduledSecondShift && !beforeShiftEnd ->
+            AttendanceEngine.eligiblePermissions(now.toLocalTime(), requireNotNull(target).atZone(zone).toLocalTime(), usedPermissions)
+        !chosenShift -> AttendanceEngine.eligiblePermissions(now.toLocalTime(), regularEnd, usedPermissions)
+        else -> emptyList()
+    }.map { it.minutes }
     var askShift by remember(today) { mutableStateOf(false) }
     val prefs = DevicePrefs(activity)
     val haptic = LocalHapticFeedback.current
@@ -146,7 +156,7 @@ fun Dashboard(
     fun punch(isIn: Boolean, shift: PunchShift = PunchShift.REGULAR, prior: Day? = null) {
         if (busy || verifying || (if (isIn) recordedIn else prior == null && (!recordedIn || complete))) return
         if (isIn && punchInBlockedReason != null) return
-        if (isIn && !off && shift == PunchShift.REGULAR && requiresShiftChoice(ZonedDateTime.now(zone).toLocalTime())) {
+        if (isIn && !off && shift == PunchShift.REGULAR && requiresShiftChoice(ZonedDateTime.now(zone).toLocalTime(), middayCutoff)) {
             askShift = true
             return
         }
@@ -179,7 +189,10 @@ fun Dashboard(
     if (askShift) AlertDialog(
         onDismissRequest = { askShift = false },
         title = { Text("Choose attendance for this punch") },
-        text = { Text("Second Shift needs 8 hours 15 minutes of work for a full day. Half Day stays a half-day.") },
+        text = {
+            val fullDay = secondShiftFullDayTarget(now.toLocalTime()).format(clockFormat)
+            Text("Second Shift earns a full day at $fullDay. Choose Half Day to record a half-day shift.")
+        },
         confirmButton = { TextButton(onClick = { askShift = false; punch(true, PunchShift.SECOND_SHIFT) }) { Text("Second Shift") } },
         dismissButton = { TextButton(onClick = { askShift = false; punch(true, PunchShift.HALF_DAY) }) { Text("Half Day") } },
     )
@@ -209,6 +222,7 @@ fun Dashboard(
                 StatusPill(
                     if (complete) human(day!!.status) else if (recordedIn) "Punched in" else if (punchInBlockedReason != null) "Punch In unavailable" else "Not punched in",
                     when {
+                        complete && day?.status == "ABSENT" -> PunchOutRed
                         complete && day?.status == "HALF_DAY" -> Orange
                         complete && day?.status == "EXTRA_WORK" -> Purple
                         complete -> Green
@@ -220,6 +234,7 @@ fun Dashboard(
             }
             Text(holiday?.name ?: when {
                 off -> "Weekly off"
+                scheduledSecondShift -> "Second Shift"
                 target != null -> "Second Shift · Full day at ${target.atZone(zone).format(clockFormat)}"
                 savedShift == PunchShift.HALF_DAY.name -> "Half Day selected"
                 else -> "Shift · ${LocalTime.parse(start).format(clockFormat)} – ${LocalTime.parse(end).format(clockFormat)}"
@@ -244,7 +259,13 @@ fun Dashboard(
                 val blockedReason = punchInBlockedReason.takeIf { isPunchIn }
                 val enabled = !busy && !verifying && !waitingForChoice && blockedReason == null
                 val selectedPermission = permission.takeIf { it in available } ?: 0
+                val adjustedTarget = target?.minusSeconds(selectedPermission * 60L)
 
+                if (scheduledSecondShift) {
+                    val halfDay = regularEnd.format(clockFormat)
+                    val fullDay = requireNotNull(adjustedTarget).atZone(zone).format(clockFormat)
+                    Text("Half Day from $halfDay · Full Day from $fullDay", color = Muted)
+                }
                 if (off) {
                     Text("Choose how to count this extra workday.", color = Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -274,6 +295,11 @@ fun Dashboard(
                     blockedReason != null -> blockedReason
                     waitingForChoice -> "Choose OT or C-OFF to continue."
                     isPunchIn -> "Next: Punch In · Saves the current time."
+                    scheduledSecondShift -> when {
+                        beforeShiftEnd -> "Punching out now counts as absent."
+                        now.toInstant() < requireNotNull(adjustedTarget) -> "Punching out now counts as a half-day."
+                        else -> "Punching out now counts as a full day."
+                    }
                     target != null && now.toInstant() < target ->
                         "Punching out before 8 hours 15 minutes of work counts as a half-day."
                     chosenShift -> "Next: Punch Out · Saves the current time."
@@ -284,7 +310,8 @@ fun Dashboard(
                     else -> "Next: Punch Out · Saves the current time."
                 }
                 val warning = blockedReason != null ||
-                    (recordedIn && target != null && now.toInstant() < target) ||
+                    (recordedIn && adjustedTarget != null &&
+                        (now.toInstant() < adjustedTarget || scheduledSecondShift && beforeShiftEnd)) ||
                     (!off && recordedIn && !chosenShift && beforeShiftEnd && selectedPermission == 0)
                 Text(
                     summary,
