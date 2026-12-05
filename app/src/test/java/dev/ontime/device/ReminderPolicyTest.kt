@@ -1,5 +1,6 @@
 package dev.ontime.device
 
+import dev.ontime.data.Day
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -65,5 +66,15 @@ class ReminderPolicyTest {
         org.junit.Assert.assertEquals(java.time.Instant.parse("2026-12-03T14:25:00Z"), secondShiftTarget(incoming, 0))
         org.junit.Assert.assertEquals(java.time.Instant.parse("2026-12-03T14:55:00Z"), secondShiftTarget(incoming, 30))
         org.junit.Assert.assertNull(effectiveReminderTime(Reminder.SECOND, emptyMap(), "16:01"))
+    }
+    @Test fun scheduledSecondShiftReminderFollowsTheSavedSlot() {
+        val record = Day(
+            date = "2026-12-03",
+            inAt = java.time.Instant.parse("2026-12-03T06:15:00Z").toEpochMilli(),
+            zone = "Asia/Kolkata",
+            secondShift = true,
+            rules = """{"punchShift":"SECOND_SHIFT","scheduledSecondShift":"true","breakMinutes":"30"}""",
+        )
+        assertEquals(java.time.Instant.parse("2026-12-03T15:15:00Z"), secondShiftReminderInstant(record))
     }
 }

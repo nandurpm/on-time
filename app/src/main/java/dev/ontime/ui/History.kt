@@ -82,6 +82,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     }
     fun isAbsent(date: LocalDate): Boolean {
         val key = date.toString()
+        if (byDate[key]?.status == "ABSENT") return true
         return date < today && key >= trackingStart && key !in byDate && key !in leaveMap && key !in holidayMap &&
             date.dayOfWeek.value.toString() in workdays
     }
@@ -108,6 +109,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         val key = date.toString()
         val day = byDate[key]
         return when {
+            day?.status == "ABSENT" -> rose
             day?.status == "HALF_DAY" -> orange
             day?.late == true -> orange
             day?.inAt != null -> green
@@ -336,7 +338,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { times(Modifier.fillMaxWidth()) }
                 }
                 rec?.let {
-                    val punchShift = JSONObject(it.rules).optString("punchShift")
+                    val rules = JSONObject(it.rules)
+                    val punchShift = rules.optString("punchShift")
                     if (punchShift == "SECOND_SHIFT") Detail("Shift", "Second Shift")
                     else if (punchShift == "HALF_DAY") Detail("Shift", "Half Day selected")
                     Detail("Working duration", duration(it.workedMinutes))
@@ -349,6 +352,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     if (it.status == "HALF_DAY") {
                         val explanation = when {
                             punchShift == "HALF_DAY" -> "Half Day was selected at Punch In."
+                            rules.optBoolean(dev.ontime.domain.SCHEDULED_SECOND_SHIFT) ->
+                                "Punched out before the scheduled Second Shift full-day target."
                             punchShift == "SECOND_SHIFT" -> "Second Shift needs 8 hours 15 minutes of work."
                             actualOut != null && shiftEnd != null && actualOut < shiftEnd && it.permissionMinutes == 0 ->
                                 "Punched out before the shift ended without early-departure permission."

@@ -7,7 +7,7 @@ import java.time.LocalTime
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
-enum class DayStatus { BLOCKED, OPEN, FULL_DAY, HALF_DAY, EXTRA_WORK }
+enum class DayStatus { BLOCKED, OPEN, ABSENT, FULL_DAY, HALF_DAY, EXTRA_WORK }
 enum class Allowance { FIRST, SECOND }
 enum class Permission(val minutes: Int) { ONE_HOUR(60), TWO_HOURS(120) }
 enum class ExtraWork { OT, C_OFF }
@@ -74,15 +74,31 @@ enum class PunchShift { REGULAR, HALF_DAY, SECOND_SHIFT }
 
 const val SECOND_SHIFT_WORK_MINUTES = 495L
 
-fun requiresShiftChoice(arrival: LocalTime): Boolean =
-    arrival > LocalTime.of(10, 30) && arrival < LocalTime.of(12, 30)
+private val firstSecondShiftStart = LocalTime.of(11, 30)
+private val lastSecondShiftStart = LocalTime.of(12, 30)
+internal const val SCHEDULED_SECOND_SHIFT = "scheduledSecondShift"
+
+fun punchInCutoff(configured: LocalTime): LocalTime = minOf(configured, lastSecondShiftStart)
+
+fun requiresShiftChoice(arrival: LocalTime, cutoff: LocalTime = lastSecondShiftStart): Boolean =
+    arrival.truncatedTo(ChronoUnit.MINUTES) > LocalTime.of(8, 30) &&
+        !isAfterPunchInCutoff(arrival, punchInCutoff(cutoff))
+
+fun secondShiftFullDayTarget(arrival: LocalTime): LocalTime {
+    val slot = if (isAfterPunchInCutoff(arrival, firstSecondShiftStart)) lastSecondShiftStart else firstSecondShiftStart
+    return slot.plusMinutes(SECOND_SHIFT_WORK_MINUTES)
+}
 
 fun isAfterPunchInCutoff(arrival: LocalTime, cutoff: LocalTime): Boolean =
     arrival.truncatedTo(ChronoUnit.MINUTES) > cutoff
 
 object AttendanceEngine {
     fun eligiblePermissions(date: LocalDate, at: LocalTime, used: MonthlyUsage, policy: AttendancePolicy): List<Permission> {
-        val shortfall = Duration.between(at, policy.end(date))
+        return eligiblePermissions(at, policy.end(date), used)
+    }
+
+    fun eligiblePermissions(at: LocalTime, target: LocalTime, used: MonthlyUsage): List<Permission> {
+        val shortfall = Duration.between(at, target)
         if (shortfall.isNegative || shortfall.isZero) return emptyList()
         return Permission.values().filter {
             shortfall <= Duration.ofMinutes(it.minutes.toLong()) &&
@@ -94,7 +110,8 @@ object AttendanceEngine {
         date: LocalDate, start: LocalTime, end: LocalTime?,
         used: MonthlyUsage = MonthlyUsage(), policy: AttendancePolicy = AttendancePolicy(),
         holiday: Boolean = false, permission: Permission? = null, extra: ExtraWork? = null,
-        shift: PunchShift? = null, elapsed: Duration? = null, overnight: Boolean = false
+        shift: PunchShift? = null, elapsed: Duration? = null, overnight: Boolean = false,
+        scheduledSecondShift: Boolean = true
     ): DayResult {
         require(end == null || overnight || end >= start) { "Punch Out must follow Punch In." }
         val arrival = start.truncatedTo(ChronoUnit.MINUTES)
@@ -107,6 +124,24 @@ object AttendanceEngine {
         }
         if (shift !in setOf(PunchShift.SECOND_SHIFT, PunchShift.HALF_DAY) && isAfterPunchInCutoff(start, policy.latestStart)) {
             return DayResult(DayStatus.BLOCKED)
+        }
+        if (shift == PunchShift.SECOND_SHIFT && scheduledSecondShift) {
+            if (isAfterPunchInCutoff(start, punchInCutoff(policy.latestStart))) return DayResult(DayStatus.BLOCKED)
+            if (end == null) return DayResult(DayStatus.OPEN, secondShift = true)
+            val target = secondShiftFullDayTarget(arrival)
+            val applied = permission?.takeIf {
+                !overnight && end >= policy.end(date) && it in eligiblePermissions(end, target, used)
+            }
+            val adjustedTarget = target.minusMinutes(applied?.minutes?.toLong() ?: 0)
+            val status = when {
+                !overnight && end < policy.end(date) -> DayStatus.ABSENT
+                overnight || end >= adjustedTarget -> DayStatus.FULL_DAY
+                else -> DayStatus.HALF_DAY
+            }
+            val overtime = (worked - SECOND_SHIFT_WORK_MINUTES).coerceAtLeast(0)
+            val minimum = if (date.dayOfWeek == DayOfWeek.SATURDAY) policy.saturdayOtMinimum else policy.weekdayOtMinimum
+            return DayResult(status, workedMinutes = worked, secondShift = true, permission = applied,
+                overtimeMinutes = if (overtime >= minimum) overtime else 0)
         }
         if (shift == PunchShift.SECOND_SHIFT || shift == PunchShift.HALF_DAY) {
             val second = shift == PunchShift.SECOND_SHIFT
