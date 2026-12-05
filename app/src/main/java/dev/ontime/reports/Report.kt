@@ -75,10 +75,15 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     val worked = rows.sumOf { it.day?.workedMinutes ?: 0 }
     val late = rows.count { it.day?.late == true }
     private val includePaid = ledger.settings["includePaidLeave"].toBoolean()
-    val percentage = if (scheduled.isEmpty()) null else 100.0 * scheduled.sumOf {
+    val creditedDays = scheduled.sumOf {
         val paid = if (includePaid && !it.leaveConflict && it.leave?.type in setOf("CL","C-OFF")) (it.leave?.halfDays ?: 0) / 2.0 else 0.0
         (it.units + paid).coerceAtMost(1.0)
-    } / scheduled.size
+    }
+    val percentage = if (scheduled.isEmpty()) null else 100.0 * creditedDays / scheduled.size
+    val trendPercentage get() = percentage.takeIf {
+        scheduled.any { line -> line.day?.outAt != null || line.leave != null }
+    }
+    val hasRecords get() = elapsed.any { it.day != null || it.leave != null }
     val asOf = minOf(end,today)
     val clRemaining = ledger.annualCL - ledger.leave.filter { it.type == "CL" && it.date >= "${start.year}-01-01" && it.date <= asOf.toString() }.sumOf { it.halfDays / 2.0 }
     val coffRemaining = runCatching { compOffRemaining(asOf, ledger.days, ledger.leave) }.getOrNull()
