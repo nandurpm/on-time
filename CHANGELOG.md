@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Remove fingerprint and face verification from attendance punches and settings.
+- Require Android notifications before opening the attendance app, with a direct Settings path if access is off.
+
 - Keep the punch swipe handle responsive while dragging and animate partial swipes back into place.
 - Open correction time pickers at the saved or configured shift times when no punch time is available.
 - Home: remove the duplicate Quick actions row and the announcement card that repeated the punch status; show the saved Punch In and Punch Out times at all times; move a missing Punch Out above today's card; wait for the saved day to load before offering a punch.

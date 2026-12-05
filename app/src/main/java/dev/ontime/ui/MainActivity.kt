@@ -32,7 +32,6 @@ import dev.ontime.device.AvailableUpdateNotice
 import dev.ontime.device.UpdateAlerts
 import dev.ontime.device.Updater
 import dev.ontime.device.RequiredUpdateScreen
-import dev.ontime.device.Reminders
 import dev.ontime.device.PunchTile
 import dev.ontime.reports.ReportsScreen
 import java.time.ZoneId
@@ -96,7 +95,6 @@ class MainActivity : FragmentActivity() {
         UpdateAlerts.schedule(this)
         dev.ontime.device.HolidayReviewWorker.schedule(this)
         val store = Store.get(this)
-        Reminders.schedule(this)
         androidx.work.WorkManager.getInstance(this).cancelUniqueWork("on-time-monthly-report")
         Cloud.sync(this)
         setContent {
@@ -164,6 +162,7 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
         }
         return
     }
+    if (!NotificationPermissionGate(activity)) return
     DailyNotice(activity, noticeForeground, noticeOpen, welcomed && page == "Home" && !active)
     BackHandler(enabled = welcomeAcknowledged && welcomed && page != "Home") { page = "Home" }
     val tabState = rememberSaveableStateHolder()

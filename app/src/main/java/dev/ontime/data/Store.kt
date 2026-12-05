@@ -132,7 +132,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     }
     private fun eventTime(eventAt:Long?):Long {
         val now=clock.millis()
-        return eventAt?.also { require(it in (now-60_000L)..now) { "Punch verification expired. Please verify again." } } ?: now
+        return eventAt?.also { require(it in (now-60_000L)..now) { "This punch attempt expired. Please try again." } } ?: now
     }
     suspend fun punchIn(location:Fix?=null,eventAt:Long?=null,extraWork:String="",shift:PunchShift=PunchShift.REGULAR) = db.withTransaction {
         val v=config()
@@ -178,7 +178,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(!special || classification in setOf("OT","C-OFF")) { "Choose OT or C-OFF for this extra workday." }
         require(special || classification.isEmpty())
         require(!special || permissionMinutes==0)
-        // Verification can finish after the shift ends. No permission is needed then.
+        // No early-departure permission is needed if the punch is at or after the shift end.
         val shift = rules["punchShift"]?.let { PunchShift.valueOf(it) }
         val zone = ZoneId.of(row.zone)
         val departure = at(now, zone)
