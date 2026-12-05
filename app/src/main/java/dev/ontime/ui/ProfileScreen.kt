@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,7 +40,7 @@ private val timings =
         PolicyField("saturdayStart", "Saturday start", "08:15"),
         PolicyField("saturdayEnd", "Saturday end", "15:30"),
         PolicyField("latestStart", "Last Punch In", "12:30"),
-        PolicyField("saturdayOtStart", "Saturday OT start (provisional)", "15:30"),
+        PolicyField("saturdayOtStart", "Saturday OT start", "15:30"),
     )
 private val quantities =
     listOf(
@@ -48,7 +50,7 @@ private val quantities =
         PolicyField("secondLimit", "Second monthly allowance count", "3"),
         PolicyField("annualCL", "Annual casual leave (days)", "15"),
         PolicyField("weekdayOtMinimum", "Minimum weekday OT (minutes)", "60"),
-        PolicyField("saturdayOtMinimum", "Minimum Saturday OT (provisional, minutes)", "60"),
+        PolicyField("saturdayOtMinimum", "Minimum Saturday OT (minutes)", "60"),
         PolicyField("breakMinutes", "Unpaid break (minutes)", "0"),
         PolicyField("coffMinutesPerDay", "Working minutes for one C-OFF day", ""),
     )
@@ -172,14 +174,11 @@ fun ProfileScreen(
                                         quantities +
                                         PolicyField("timezone", "Time zone", "Asia/Kolkata"))
                                     .forEach { field ->
-                                        TextButton(onClick = { edit = field }) {
-                                            Detail(
-                                                field.label,
-                                                (settings[field.key] ?: field.default).ifEmpty {
-                                                    "Unset"
-                                                },
-                                            )
-                                        }
+                                        EditablePolicyRow(
+                                            label = field.label,
+                                            value = (settings[field.key] ?: field.default).ifEmpty { "Unset" },
+                                            onEdit = { edit = field },
+                                        )
                                     }
                                 val enabledDays =
                                     (settings["workingDays"] ?: "1,2,3,4,5,6")
@@ -312,32 +311,34 @@ fun ProfileScreen(
                             }
                             "Backup & restore" -> BackupControls(store, run)
                             "Cloud account" -> {
+                                if (conflicts.isNotEmpty()) {
+                                    Text(
+                                        "Sync conflicts",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text("Review each change before applying it to this device.", color = Muted)
+                                }
                                 conflicts.forEach { conflict ->
-                                    Text("Concurrent changes · ${conflict.key}")
-                                    if (conflict.kind == "day_void") {
-                                        Text("Cloud removed attendance for ${conflict.key}. Applying the removal deletes the local entry and archives pending edits.",
-                                            color = Muted)
+                                    val remote = remember(conflict) {
+                                        if (conflict.kind in setOf("day", "correction")) {
+                                            runCatching { org.json.JSONObject(conflict.payload) }.getOrNull()
+                                        } else null
                                     }
-                                    if (conflict.kind == "day" || conflict.kind == "correction") {
-                                        val remote =
-                                            runCatching { org.json.JSONObject(conflict.payload) }
-                                                .getOrNull()
-                                        Text(
-                                            "Cloud record · ${remote?.optString("date") ?: conflict.key}"
-                                        )
-                                        remote
-                                            ?.optLong("inAt")
-                                            ?.takeIf { it > 0 }
-                                            ?.let { stamp ->
-                                                Text(
-                                                    "Cloud Punch In · ${localStamp(stamp, settings)}"
-                                                )
-                                            }
+                                    val details = buildList {
+                                        remote?.optLong("inAt")?.takeIf { it > 0 }?.let {
+                                            add("Cloud Punch In · ${localStamp(it, settings)}")
+                                        }
+                                        remote?.optLong("outAt")?.takeIf { it > 0 }?.let {
+                                            add("Cloud Punch Out · ${localStamp(it, settings)}")
+                                        }
                                     }
-                                    if (conflict.kind == "missing") Text("No cloud record for this edit")
-                                    OutlinedButton(onClick = { conflictStream = conflict.stream }) {
-                                        Text(if (conflict.kind == "day_void") "Review cloud removal" else "Review conflict")
-                                    }
+                                    SyncConflictCard(
+                                        copy = syncConflictCopy(conflict.kind),
+                                        entry = remote?.optString("date")?.ifBlank { null } ?: conflict.key,
+                                        details = details,
+                                        onReview = { conflictStream = conflict.stream },
+                                    )
                                 }
                                 blocked.filter { edit -> conflicts.none { it.stream == edit.stream } }.forEach { edit ->
                                     Text("${edit.key} · ${edit.error}", color = Muted)
@@ -496,44 +497,42 @@ fun ProfileScreen(
         )
     }
     conflictStream?.let { stream ->
-        AlertDialog(
-            onDismissRequest = { conflictStream = null },
-            title = { Text("Resolve sync conflict?") },
-            text = {
-                val missing = conflicts.any { it.stream == stream && it.kind == "missing" }
-                val dayVoid = conflicts.any { it.stream == stream && it.kind == "day_void" }
-                Text(when {
-                    dayVoid -> "The cloud removed this date. Applying the removal deletes its local attendance entry and archives pending edits. Cancel leaves it for review."
-                    missing -> "This edit remains available in the archive. The unresolved record will be removed from your attendance ledger."
-                    else -> "The cloud copy replaces this local record. Your pending local edits will be archived for review."
-                })
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        run("Cloud copy applied") {
+        val conflict = conflicts.firstOrNull { it.stream == stream }
+        if (conflict != null) {
+            val copy = syncConflictCopy(conflict.kind)
+            val canKeepLocal = stream.substringBefore('/') in setOf("profile", "setting", "holiday", "leave") &&
+                conflict.kind != "missing"
+            AlertDialog(
+                onDismissRequest = { conflictStream = null },
+                title = { Text("Review sync conflict") },
+                text = {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(copy.confirmation)
+                        if (canKeepLocal) {
+                            OutlinedButton(onClick = {
+                                run("Local copy queued") {
+                                    store.keepLocal(stream)
+                                    conflictStream = null
+                                    Cloud.sync(activity)
+                                }
+                            }) { Text("Keep my local copy") }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        run(copy.success) {
                             store.acceptRemote(stream)
                             conflictStream = null
                         }
-                    }
-                ) {
-                    Text(if (conflicts.any { it.stream == stream && it.kind == "day_void" })
-                        "Apply cloud removal" else "Take cloud copy")
-                }
-            },
-            dismissButton = {
-                if (stream.substringBefore('/') in setOf("profile", "setting", "holiday", "leave") &&
-                    conflicts.any { it.stream == stream && it.kind != "missing" }) {
-                    TextButton(onClick = {
-                        run("Local copy queued") {
-                            store.keepLocal(stream)
-                            conflictStream = null
-                            Cloud.sync(activity)
-                        }
-                    }) { Text("Keep mine") }
-                } else TextButton(onClick = { conflictStream = null }) { Text("Cancel") }
-            },
-        )
+                    }) { Text(copy.confirmAction) }
+                },
+                dismissButton = { TextButton(onClick = { conflictStream = null }) { Text("Cancel") } },
+            )
+        }
     }
     if (unlink) AlertDialog(
         onDismissRequest = { unlink = false },

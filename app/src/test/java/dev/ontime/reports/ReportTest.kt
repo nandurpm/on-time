@@ -25,7 +25,7 @@ class ReportTest {
         fun rows(value: String) = PeriodReport(
             original.ledger.copy(profile = original.ledger.profile.copy(designation = value)),
             original.start, original.end, original.today,
-        ).sheets().getValue("Monthly Summary")
+        ).sheets().getValue(REPORT_SUMMARY)
 
         assertEquals(listOf("Designation", designation), rows(" $designation ").single { it.first() == "Designation" })
         assertFalse(rows("  ").any { it.first() == "Designation" })
@@ -82,9 +82,47 @@ class ReportTest {
         assertEquals("00:10 (next day)", report(false).ledger.time(departure, row))
     }
 
+    @Test fun yearlySummaryUsesExactPeriodAndSeparatesTheAttendanceCutoff() {
+        val original = report(false)
+        val year = PeriodReport(original.ledger, LocalDate.of(2026, 1, 1),
+            LocalDate.of(2026, 12, 31), LocalDate.of(2026, 11, 5))
+        assertEquals("2026", year.label)
+        val summary = year.sheets().getValue(REPORT_SUMMARY).drop(1).associate { it[0] to it[1] }
+        assertEquals("1 Jan 2026 to 31 Dec 2026", summary["Report period"])
+        assertEquals("5 Nov 2026", summary["Attendance through"])
+        assertEquals(year.creditedDays, summary["Credited attendance days"])
+        assertEquals(year.scheduled.size, summary["Scheduled working days to date"])
+        assertEquals(year.overtime, summary["Overtime (minutes)"])
+        assertEquals("2 h 5 min", exportDuration(125))
+    }
+
+    @Test fun openAndMissingPunchOutsAreDistinguishedFromZeroWork() {
+        val original = report(false)
+        val open = listOf(
+            Day(original.start.toString(), inAt = 1L, status = "OPEN"),
+            Day(original.today.toString(), inAt = 2L, status = "OPEN", late = true, allowance = 2),
+        )
+        val report = original.copy(ledger = original.ledger.copy(days = open, holidays = emptyList()))
+        val daily = report.sheets().getValue(REPORT_DAILY)
+        val prior = daily.single { it.first() == original.start.toString() }
+        val today = daily.single { it.first() == original.today.toString() }
+        assertEquals(1, report.missingPunchOuts)
+        assertEquals("", prior[4])
+        assertEquals("Missing punch out", prior[5])
+        assertEquals("In progress", today[5])
+        assertEquals("Second band", today[7])
+        assertTrue(report.includesUnfinishedToday)
+    }
+
     @Test fun workbookContainsFiveValidWorksheetsAndEscapesUserText() {
         val stream=ByteArrayOutputStream()
-        Workbook.write(report(false).sheets(),stream)
+        val sample = report(false)
+        Workbook.write(sample.copy(
+            ledger = sample.ledger.copy(
+                profile = sample.ledger.profile.copy(employeeId = "=2+2"),
+                days = sample.ledger.days.map { it.copy(outAt = 10L, workedMinutes = 125) },
+            ),
+        ).sheets(), stream)
         val files=mutableMapOf<String,ByteArray>()
         ZipInputStream(stream.toByteArray().inputStream()).use { zip ->
             while(true) {
@@ -95,6 +133,15 @@ class ReportTest {
         assertEquals(5,files.keys.count { it.startsWith("xl/worksheets/") })
         val parser=DocumentBuilderFactory.newInstance().newDocumentBuilder()
         files.values.forEach { parser.parse(it.inputStream()) }
-        assertTrue(String(files.getValue("xl/worksheets/sheet1.xml")).contains("Test &amp; Example"))
+        val sheet1 = String(files.getValue("xl/worksheets/sheet1.xml"))
+        val sheet2 = String(files.getValue("xl/worksheets/sheet2.xml"))
+        assertTrue(sheet1.contains("Test &amp; Example"))
+        assertTrue(sheet1.contains("=2+2"))
+        assertFalse(sheet1.contains("<f>"))
+        assertTrue(sheet1.contains("state=\"frozen\""))
+        assertTrue(sheet2.contains("<autoFilter ref=\"A1:H8\"/>"))
+        assertTrue(Regex("""<c r="E2" s="[45]"><v>125</v></c>""").containsMatchIn(sheet2))
+        assertTrue(String(files.getValue("xl/styles.xml")).contains("wrapText=\"1\""))
+        assertTrue(String(files.getValue("xl/_rels/workbook.xml.rels")).contains("relationships/styles"))
     }
 }

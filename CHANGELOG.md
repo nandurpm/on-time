@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Group report actions into PDF and Excel cards with a visible date range and separate Save, Share, and Open actions.
+- Clarify PDF report summaries and tables. Add readable Excel summaries, filters, frozen headers, and formatted numeric cells.
+- Make Profile schedule settings easier to find and clarify what accepting a cloud conflict will change.
+
 - Remove fingerprint and face verification from attendance punches and settings.
 - Require Android notifications before opening the attendance app, with a direct Settings path if access is off.
 
