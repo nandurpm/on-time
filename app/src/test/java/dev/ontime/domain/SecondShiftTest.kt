@@ -90,4 +90,10 @@ class SecondShiftTest {
         assertEquals(DayStatus.FULL_DAY, legacy.status)
         assertEquals(495L, legacy.workedMinutes)
     }
+
+    @Test fun shiftChoiceThresholdIsExposedForUserFacingCopy() {
+        assertEquals(LocalTime.of(8, 30), SHIFT_CHOICE_AFTER)
+        assertFalse(requiresShiftChoice(SHIFT_CHOICE_AFTER))
+        assertTrue(requiresShiftChoice(SHIFT_CHOICE_AFTER.plusMinutes(1)))
+    }
 }

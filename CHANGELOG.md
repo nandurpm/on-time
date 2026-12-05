@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Keep the punch swipe handle responsive while dragging and animate partial swipes back into place.
+- Open correction time pickers at the saved or configured shift times when no punch time is available.
+- Home: remove the duplicate Quick actions row and the announcement card that repeated the punch status; show the saved Punch In and Punch Out times at all times; move a missing Punch Out above today's card; wait for the saved day to load before offering a punch.
+- History: correct "1.0 days" and "2 hour" wording, stop labelling past days "Scheduled", add a filtered empty state with a way out, and lay out the leave-type chips in a wrapping row.
+- Reports: remove the repeated Half days, CL and C-OFF figures, add a Loss of pay tile, give loading and export errors proper states.
+- Profile: the Second Shift help text now follows the real rule (after 08:30, up to the Punch In cutoff) instead of a stale 10:30 AM; Appearance is a single segmented control; holiday switches are labelled for TalkBack; sync conflict and archive times use the work time zone.
+- Attendance rules, permissions, Second Shift handling, storage, sync, backups and exports are unchanged.
+
 ## 5.0.3
 
 - Harden encrypted backup retention with persisted folder read/write access, document-ID-based pruning, and filename timestamp fallback when providers omit modification times.

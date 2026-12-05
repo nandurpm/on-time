@@ -80,8 +80,11 @@ internal const val SCHEDULED_SECOND_SHIFT = "scheduledSecondShift"
 
 fun punchInCutoff(configured: LocalTime): LocalTime = minOf(configured, lastSecondShiftStart)
 
+/** Punch In after this time (and up to the Punch In cutoff) must choose Half Day or Second Shift. */
+val SHIFT_CHOICE_AFTER: LocalTime = LocalTime.of(8, 30)
+
 fun requiresShiftChoice(arrival: LocalTime, cutoff: LocalTime = lastSecondShiftStart): Boolean =
-    arrival.truncatedTo(ChronoUnit.MINUTES) > LocalTime.of(8, 30) &&
+    arrival.truncatedTo(ChronoUnit.MINUTES) > SHIFT_CHOICE_AFTER &&
         !isAfterPunchInCutoff(arrival, punchInCutoff(cutoff))
 
 fun secondShiftFullDayTarget(arrival: LocalTime): LocalTime {

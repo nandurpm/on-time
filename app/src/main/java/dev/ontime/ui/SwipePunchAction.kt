@@ -3,6 +3,8 @@ package dev.ontime.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.style.TextAlign
@@ -23,6 +25,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -83,7 +86,11 @@ internal fun SwipePunchAction(
     val shape = RoundedCornerShape(24.dp)
     val colors = MaterialTheme.colorScheme
     val punchColors = punchSwipeColors(kind, dark = colors.surface.luminance() < .5f)
-    val settled by animateFloatAsState(progress, label = "Punch handle")
+    val settled by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = if (progress > 0f || !enabled) snap() else tween(durationMillis = 180),
+        label = "Punch handle",
+    )
     val dragOffset = if (progress > 0f) progress else settled
     val ready = punchSwipeComplete(progress)
     val action = label.lowercase(Locale.ENGLISH)
@@ -105,7 +112,7 @@ internal fun SwipePunchAction(
         }) else disabled()
     }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Surface(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().testTag("punch-swipe-track")
                 .pointerInput(enabled, rtl, label) {
                     if (!enabled) return@pointerInput
                     var signaled = false
@@ -144,7 +151,7 @@ internal fun SwipePunchAction(
                             modifier = Modifier.clearAndSetSemantics {})
                     }
                 } else {
-                    if (progress > 0f) {
+                    if (dragOffset > 0f) {
                         Box(Modifier.align(Alignment.CenterStart)
                             .width(handle + width * dragOffset).height(handle)
                             .background(punchColors.handle.copy(alpha = .16f), shape))
@@ -162,7 +169,8 @@ internal fun SwipePunchAction(
                     )
 
                     Surface(
-                        modifier = Modifier.align(Alignment.CenterStart).offset(x = width * dragOffset).size(handle),
+                        modifier = Modifier.align(Alignment.CenterStart).offset(x = width * dragOffset)
+                            .size(handle).testTag("punch-swipe-handle"),
                         shape = RoundedCornerShape(19.dp),
                         color = when {
                             !enabled -> colors.surface
