@@ -47,7 +47,7 @@ class StoreTest {
         Assert.assertTrue(runCatching { store.punchOut() }.isFailure)
         val row=store.days.first().single()
         Assert.assertEquals("FULL_DAY",row.status)
-        Assert.assertEquals(75,row.otMinutes)
+        Assert.assertEquals(60,row.otMinutes)
         Assert.assertEquals(2,store.pendingCount.first())
         val first=store.pending().single()
         store.ack(first.id,11)
@@ -365,7 +365,7 @@ class StoreTest {
         val row = store.days.first().single()
         Assert.assertEquals("2026-12-03", row.date)
         Assert.assertEquals("FULL_DAY", row.status)
-        Assert.assertEquals(430, row.otMinutes)
+        Assert.assertEquals(420, row.otMinutes)
         Assert.assertEquals(epoch(current), row.outAt)
     }
 

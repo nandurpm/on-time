@@ -11,6 +11,20 @@ class AttendanceTest {
     private fun day(start: String, end: String? = "17:00", used: MonthlyUsage = MonthlyUsage(), date: LocalDate = friday) =
         AttendanceEngine.evaluate(date, LocalTime.parse(start), end?.let { LocalTime.parse(it) }, used)
 
+    @Test fun sundayAndHolidayOvertimeCountOnlyFinishedHours() {
+        val start = LocalTime.of(9, 0)
+        for ((date, holiday) in listOf(saturday.plusDays(1) to false, friday to true)) {
+            for ((minutes, overtime) in listOf(40L to 0L, 50L to 0L, 60L to 60L, 110L to 60L, 120L to 120L)) {
+                val end = start.plusMinutes(minutes)
+                val result = AttendanceEngine.evaluate(date, start, end, holiday = holiday, extra = ExtraWork.OT)
+                assertEquals(minutes, result.workedMinutes)
+                assertEquals(overtime, result.overtimeMinutes)
+                assertEquals(0L, AttendanceEngine.evaluate(date, start, end,
+                    holiday = holiday, extra = ExtraWork.C_OFF).overtimeMinutes)
+            }
+        }
+    }
+
     @Test fun arrivalBoundaries() {
         listOf(
             "08:15" to DayStatus.FULL_DAY, "08:16" to DayStatus.FULL_DAY,
@@ -125,7 +139,10 @@ class AttendanceTest {
     @Test fun overtimeMinimumAndMissingPunch() {
         assertEquals(0L, day("08:15", "17:59").overtimeMinutes)
         assertEquals(60L, day("08:15", "18:00").overtimeMinutes)
-        assertEquals(90L, day("08:15", "18:30").overtimeMinutes)
+        assertEquals(60L, day("08:15", "18:30").overtimeMinutes)
+        assertEquals(120L, day("08:15", "19:00").overtimeMinutes)
+        assertEquals(0L, day("08:15", "16:29", date = saturday).overtimeMinutes)
+        assertEquals(60L, day("08:15", "17:20", date = saturday).overtimeMinutes)
         assertEquals(60L, day("08:15", "16:30", date = saturday).overtimeMinutes)
         assertEquals(DayStatus.OPEN, day("08:15", null).status)
         assertTrue(runCatching { day("08:15", "08:00") }.isFailure)
