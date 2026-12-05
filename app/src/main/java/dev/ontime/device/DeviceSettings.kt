@@ -181,6 +181,12 @@ internal fun ReminderHealthNotice(showHealthy: Boolean = false) {
             blocked.size == channels.size -> "Android has blocked all enabled reminder channels." to true
             "urgent" in blocked -> "Android has blocked the Urgent reminders channel." to true
             "reminders" in blocked -> "Android has blocked the Attendance reminders channel." to true
+            "urgent" in channels && manager?.getNotificationChannel("urgent")?.let {
+                it.sound == null || it.importance < NotificationManager.IMPORTANCE_DEFAULT
+            } == true -> "Urgent reminders are silent in Android settings." to true
+            "reminders" in channels && manager?.getNotificationChannel("reminders")?.let {
+                it.sound == null || it.importance < NotificationManager.IMPORTANCE_DEFAULT
+            } == true -> "Attendance reminders are silent in Android settings." to true
             else -> "Reminder notifications are allowed" to false
         }
     }

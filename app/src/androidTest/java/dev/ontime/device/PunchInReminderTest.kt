@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Clock
@@ -72,6 +73,8 @@ class PunchInReminderTest {
                 val byChannel = posted.associateBy { it.notification.channelId }
                 assertEquals(setOf("reminders", "urgent"), byChannel.keys)
                 assertEquals(NotificationManager.IMPORTANCE_HIGH, requireNotNull(manager.getNotificationChannel("urgent")).importance)
+                assertNotNull(manager.getNotificationChannel("urgent")?.sound)
+                assertNotNull(manager.getNotificationChannel("reminders")?.sound)
                 assertEquals("Your shift starts soon. Remember to punch in.",
                     byChannel.getValue("urgent").notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
 

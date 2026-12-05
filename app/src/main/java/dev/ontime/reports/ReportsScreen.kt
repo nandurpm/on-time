@@ -1,5 +1,7 @@
 package dev.ontime.reports
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -62,8 +64,18 @@ fun ReportsScreen(store: Store) {
     val scope=rememberCoroutineScope()
     var message by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var savedPdf by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Format.PDF.mime)) { uri ->
-        if(uri!=null) scope.launch { busy=true; message=saveReport(ctx,uri,report,Format.PDF); busy=false }
+        if (uri != null) scope.launch {
+            busy = true
+            savedPdf = null
+            try {
+                message = saveReport(ctx, uri, report, Format.PDF)
+                if (!message.startsWith("Export failed")) savedPdf = uri
+            } finally {
+                busy = false
+            }
+        }
     }
     val excel = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Format.EXCEL.mime)) { uri ->
         if(uri!=null) scope.launch { busy=true; message=saveReport(ctx,uri,report,Format.EXCEL); busy=false }
@@ -206,6 +218,18 @@ fun ReportsScreen(store: Store) {
                     },enabled=!busy) { Text("Share ${format.ext.uppercase()}") }
                 }
             }
+            savedPdf?.let { uri ->
+                OutlinedButton(onClick = {
+                    try {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, Format.PDF.mime)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    } catch (_: ActivityNotFoundException) {
+                        message = "PDF saved. Open it from Files or install a PDF viewer."
+                    } catch (_: SecurityException) {
+                        message = "PDF saved. Open it from the folder you selected."
+                    }
+                }, enabled = !busy) { Text("View PDF") }
+            }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (message.isNotEmpty()) {
                 val failed = message.startsWith("Export failed") || message.startsWith("Sharing failed")
@@ -220,11 +244,10 @@ fun ReportsScreen(store: Store) {
                 m to PeriodReport(source, m.atDay(1), m.atEndOfMonth(), today)
             }.filter { it.second.start<=today }
         }
-        var trendsExpanded by rememberSaveable { mutableStateOf(false) }
         val firstYear = trends.firstOrNull()?.first?.year ?: month.year
         val years = if (firstYear == month.year) month.year.toString() else "$firstYear–${month.year}"
-        SettingsSection("Attendance trend", "$years · Monthly attendance", "card", Blue,
-            expanded = trendsExpanded, onToggle = { trendsExpanded = !trendsExpanded }) {
+        Section("Attendance trend") {
+            Text("$years · Monthly attendance", color = Muted, style = MaterialTheme.typography.bodySmall)
             key(month, yearView) { AttendanceTrend(trends, YearMonth.from(today)) }
         }
         var details by rememberSaveable { mutableStateOf(false) }

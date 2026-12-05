@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,26 +31,35 @@ import androidx.compose.ui.window.Dialog
 import dev.ontime.device.DailyNoticeSource
 import dev.ontime.device.noticeDate
 import java.time.Instant
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun DailyNotice(context: Context, foreground: Boolean, open: Int, enabled: Boolean) {
     val preferences = remember(context) { context.getSharedPreferences("daily_notice", Context.MODE_PRIVATE) }
-    var displayed by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(foreground, open, enabled) {
+    val day by produceState(noticeDate(Instant.now()), foreground) {
+        while (foreground) {
+            value = noticeDate(Instant.now())
+            delay(1_000)
+        }
+    }
+    var image by remember(day) { mutableStateOf<Bitmap?>(null) }
+    var displayed by remember(day) { mutableStateOf(false) }
+    LaunchedEffect(foreground, open, enabled, day) {
         if (!foreground || !enabled) {
-            displayed = null
+            displayed = false
             return@LaunchedEffect
         }
-        val today = noticeDate(Instant.now()).toString()
+        val today = day.toString()
         if (preferences.getString("shown_on", null) == today) return@LaunchedEffect
-        val bitmap = withTimeoutOrNull(5_000) { DailyNoticeSource.load() } ?: return@LaunchedEffect
-        if (noticeDate(Instant.now()).toString() != today) return@LaunchedEffect
+        val bitmap = withTimeoutOrNull(5_000) { DailyNoticeSource.load() }
+        if (noticeDate(Instant.now()) != day) return@LaunchedEffect
+        image = bitmap
         preferences.edit().putString("shown_on", today).apply()
-        displayed = bitmap
+        displayed = true
     }
-    val bitmap = displayed ?: return
-    val close = { displayed = null }
+    if (!displayed) return
+    val close = { displayed = false }
     Dialog(onDismissRequest = close) {
         Surface(shape = MaterialTheme.shapes.large) {
             Column(
@@ -58,7 +68,11 @@ internal fun DailyNotice(context: Context, foreground: Boolean, open: Int, enabl
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val height = (LocalConfiguration.current.screenHeightDp * 0.65f).dp
-                Image(
+                val bitmap = image
+                if (bitmap == null) {
+                    Text("ON TIME daily notice", style = MaterialTheme.typography.titleMedium)
+                    Text("Review today’s shift and remember to record your punches.")
+                } else Image(
                     bitmap = remember(bitmap) { bitmap.asImageBitmap() },
                     contentDescription = "ON TIME daily notice",
                     contentScale = ContentScale.Fit,
