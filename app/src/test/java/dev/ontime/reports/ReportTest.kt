@@ -19,6 +19,18 @@ class ReportTest {
         )
         return PeriodReport(data,start,start.plusDays(6),start.plusDays(3))
     }
+    @Test fun summaryIncludesOnlyNonBlankDesignation() {
+        val original = report(false)
+        val designation = "Electrical and Electronics Engineering Trainee ".repeat(8).trim()
+        fun rows(value: String) = PeriodReport(
+            original.ledger.copy(profile = original.ledger.profile.copy(designation = value)),
+            original.start, original.end, original.today,
+        ).sheets().getValue("Monthly Summary")
+
+        assertEquals(listOf("Designation", designation), rows(" $designation ").single { it.first() == "Designation" })
+        assertFalse(rows("  ").any { it.first() == "Designation" })
+    }
+
     @Test fun elapsedScheduledDaysExcludeHolidayAndFutureDates() {
         val r=report(false)
         assertEquals(3,r.scheduled.size)

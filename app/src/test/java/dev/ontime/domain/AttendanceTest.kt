@@ -26,6 +26,30 @@ class AttendanceTest {
         assertEquals(Allowance.SECOND, day("08:21").allowance)
     }
 
+    @Test fun inclusiveArrivalBandsAcrossAllFourAllowanceStates() {
+        val states = listOf(MonthlyUsage(), MonthlyUsage(first = 3), MonthlyUsage(second = 3), MonthlyUsage(3, 3))
+        val neither = listOf(null, null, null, null)
+        val firstBand = listOf(Allowance.FIRST, Allowance.SECOND, Allowance.FIRST, null)
+        val secondBand = listOf(Allowance.SECOND, Allowance.SECOND, null, null)
+        val cases = mapOf(
+            "08:14" to neither, "08:15" to neither,
+            "08:16" to firstBand, "08:19" to firstBand, "08:20:59" to firstBand,
+            "08:21" to secondBand, "08:29" to secondBand, "08:30:59" to secondBand,
+        )
+        for ((date, end) in listOf(friday to "17:00", saturday to "15:30")) {
+            for ((time, expected) in cases) {
+                val onTime = LocalTime.parse(time) < LocalTime.of(8, 16)
+                states.forEachIndexed { index, usage ->
+                    val result = day(time, end, usage, date)
+                    val status = if (onTime || expected[index] != null) DayStatus.FULL_DAY else DayStatus.HALF_DAY
+                    val case = "$date $time $usage"
+                    assertEquals(case, status, result.status)
+                    assertEquals(case, expected[index], result.allowance)
+                }
+            }
+        }
+    }
+
     @Test fun categoryExhaustionAndReset() {
         var used = MonthlyUsage()
         repeat(6) { index ->

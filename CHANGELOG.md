@@ -1,5 +1,11 @@
 # Changelog
 
+## Audit follow-up
+
+- Include a saved designation in PDF and Excel summaries.
+- Match local build versions to the repository release marker.
+- Extend tests for attendance boundaries, month replay, offline daily notices, and PDF rendering.
+
 ## Unreleased
 
 - Remove fingerprint and face verification from attendance punches and settings.

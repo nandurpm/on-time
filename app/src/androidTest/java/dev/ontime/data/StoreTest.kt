@@ -404,6 +404,28 @@ class StoreTest {
         Assert.assertEquals("new", store.boundAccount())
     }
 
+    @Test fun backdatedCorrectionAndRemoteVoidReplayOnlyTheirWorkMonth() = runBlocking {
+        current = LocalDateTime.parse("2027-01-04T18:00")
+        val dayDates = listOf("2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-04")
+        fun stamp(date: String, time: String) = epoch(LocalDateTime.parse("${date}T$time"))
+        for ((index, date) in dayDates.withIndex()) {
+            val row = Day(date = date, inAt = stamp(date, "08:16"),
+                outAt = if (index == 0) null else stamp(date, "17:00"))
+            Assert.assertTrue(store.applyRemote("day", date, com.google.gson.Gson().toJson(row), index + 1L))
+        }
+        val corrected = dayDates[1]
+        suspend fun allowance(date: String) = store.days.first().single { it.date == date }.allowance
+        Assert.assertEquals(2, allowance(dayDates[3]))
+        Assert.assertEquals(1, allowance(dayDates[4]))
+        store.correct(corrected, stamp(corrected, "08:15"), stamp(corrected, "17:00"), "Verified arrival")
+        Assert.assertEquals(1, allowance(dayDates[3]))
+        val deleted = dayDates.first()
+        Assert.assertTrue(store.applyRemote("day_void", deleted, dayVoidBody(deleted, stamp(deleted, "08:16"), 1), 20))
+        Assert.assertTrue(store.days.first().none { it.date == deleted })
+        Assert.assertEquals(1, allowance(dayDates[3]))
+        Assert.assertEquals(1, allowance(dayDates[4]))
+    }
+
     @Test fun rejectedPunchLeavesNoPartialRecord() = runBlocking {
         current=current.withHour(13)
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)

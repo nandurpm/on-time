@@ -15,7 +15,7 @@ class PdfTest {
         val file=File.createTempFile("monthly-", ".pdf",ctx.cacheDir)
         try {
             val start=LocalDate.of(2026,11,1)
-            val ledger=Ledger(emptyList(),Profile(),emptyList(),emptyList(),emptyList(),emptyMap())
+            val ledger=Ledger(emptyList(),Profile(designation = "Electrical Engineering Trainee ".repeat(35)),emptyList(),emptyList(),emptyList(),emptyMap())
             file.outputStream().use { writePdf(PeriodReport(ledger,start,start.plusDays(29),start.plusDays(29)),it) }
             PdfRenderer(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)).use {
                 assertTrue(it.pageCount>=5)

@@ -107,7 +107,8 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     fun sheets(): LinkedHashMap<String,List<List<Any>>> = linkedMapOf(
         "Monthly Summary" to (listOf(listOf("Measure","Value"),listOf("Period",label),listOf("Employee",ledger.profile.name),
             listOf("Employee ID",ledger.profile.employeeId),listOf("Phone",ledger.profile.phone),listOf("Company",ledger.profile.company),
-            listOf("Timezone",ledger.zone.id),listOf("Calculation",formula)) + metrics()),
+            ) + listOfNotNull(ledger.profile.designation.trim().takeIf { it.isNotEmpty() }?.let { listOf("Designation", it) }) +
+            listOf(listOf("Timezone",ledger.zone.id),listOf("Calculation",formula)) + metrics()),
         "Daily Attendance" to (listOf(listOf("Date","Schedule","IN","OUT","Minutes","Status","Late","Allowance")) + rows.map { r ->
             listOf(r.date.toString(), if(r.scheduled) ledger.schedule(r.date,r.rules) else "", ledger.time(r.day?.inAt,r.day),ledger.time(r.day?.outAt,r.day),
                 r.day?.workedMinutes ?: 0,r.status(today), if(r.day?.late == true) "Yes" else "", r.day?.allowance?.takeIf { it > 0 } ?: "") }),
