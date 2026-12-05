@@ -1,3 +1,50 @@
+# ON TIME release quick reference (Git Bash on Windows, or Bash on macOS/Linux)
+# These are examples to run manually from the repository root. This comment block does not run.
+#
+# 1. Edit on a branch, then test and send a PR:
+#    git switch main && git pull --ff-only
+#    git switch -c fix/short-description
+#    ./gradlew testDebugUnitTest lintDebug assembleDebug
+#    git add <changed-files>
+#    git commit -m "Describe the change"
+#    git push -u origin HEAD
+#    gh pr create --base main --fill
+#    Review and merge the PR in GitHub after checks pass. In Windows PowerShell,
+#    use .\gradlew.bat for the Gradle command.
+#
+# 2. After merge, choose an UNUSED version higher than the latest public one:
+#    git switch main && git pull --ff-only
+#    gh release view --json tagName,isDraft,isPrerelease
+#    VERSION=v5.0.10   # Example only. Pick the next unused vMAJOR.MINOR.PATCH.
+#    SHA=$(git rev-parse HEAD)
+#    gh run list --workflow android.yml --commit "$SHA"
+#    Confirm a successful push or manual Android run for that exact main commit (not a PR run).
+#    If needed, start it with: gh workflow run android.yml --ref main
+#    The release workflow sets versionName and versionCode from the selected tag.
+#    Do not edit Gradle's defaults just to bump the public release.
+#
+# 3. Sign a candidate without publishing, then inspect its Actions result:
+#    gh workflow run release.yml --ref main -f release_tag="$VERSION" -f publish=false
+#    gh run list --workflow release.yml --commit "$SHA" --event workflow_dispatch
+#    gh run watch <candidate-run-id> --exit-status
+#    The signed candidate is in the ON-TIME-signed-candidate artifact.
+#
+# 4. Publish only after you approve the candidate and confirm main hasn't changed:
+#    git fetch origin main && test "$(git rev-parse origin/main)" = "$SHA" &&
+#      gh workflow run release.yml --ref main -f release_tag="$VERSION" -f publish=true
+#    gh run list --workflow release.yml --commit "$SHA" --event workflow_dispatch
+#    gh run watch <publish-run-id> --exit-status
+#    gh release view "$VERSION" --json tagName,isDraft,isPrerelease,assets
+#    Match the run SHA again. Verify ON-TIME.apk, ON-TIME.apk.sha256, update.json
+#    and update.json.sig appear. The workflow signs, checks upgrade compatibility,
+#    publishes, and verifies the downloads. Never retag or replace a public release.
+#
+# GitHub UI alternative: Actions > Signed release > Run workflow > main.
+# Set release_tag; leave Publish unchecked for a candidate. Check it only to publish.
+# A main push that changes .github/release-version or a v* tag push can also
+# trigger publication. Do not change the marker or push a tag for a candidate.
+# CLI reference: https://cli.github.com/manual/gh_workflow_run
+#
 name: Signed release
 on:
   push:
