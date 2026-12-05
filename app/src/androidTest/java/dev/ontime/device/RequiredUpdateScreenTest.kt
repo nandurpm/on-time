@@ -2,12 +2,14 @@ package dev.ontime.device
 
 import android.content.Context
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.ontime.ui.MainActivity
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -18,6 +20,13 @@ import org.junit.runner.RunWith
 class RequiredUpdateScreenTest {
     @Test fun verifiedGateSurvivesBackAndRelaunchAndClearsForInstalledVersion() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        @Suppress("DEPRECATION")
+        val installed = context.packageManager.getPackageInfo(context.packageName, 0)
+        val installedTag = "v" + requireNotNull(installed.versionName).removePrefix("v")
+        val installedCode = PackageInfoCompat.getLongVersionCode(installed)
+        val nextMajor = UpdateVersion.parse(installedTag).major + 1
+        val nextTag = "v$nextMajor.0.0"
+        val nextCode = maxOf(installedCode + 1, 100_000L + nextMajor * 1_000_000L)
         val preferences = Updater.preferences(context)
         val saved = preferences.getString(Updater.REQUIRED, null)
         fun cache(tag: String, code: Long) {
@@ -28,18 +37,19 @@ class RequiredUpdateScreenTest {
             assertTrue(preferences.edit().putString(Updater.REQUIRED, release.toString()).commit())
         }
         try {
-            cache("v1.0.0", 1)
-            assertNull(Updater.required(context))
-            // Reflect a policy already verified by the updater, without querying a production feed.
-            // v5.0.0 is the installed build in the v5 release workflow; verify
-            // that the persistent gate remains enforced for the next major.
-            cache("v6.0.0", 6100000)
+            cache(installedTag, installedCode)
+            assertNull("An already installed version must not show the update gate", Updater.required(context))
+            // Simulate a verified newer major without relying on a literal release tag.
+            cache(nextTag, nextCode)
+            assertEquals(nextTag, Updater.required(context)?.tag)
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 assertGate()
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 assertGate()
             }
             ActivityScenario.launch(MainActivity::class.java).use { assertGate() }
+            cache(installedTag, installedCode)
+            assertNull("The cached gate must clear once its version is installed", Updater.required(context))
         } finally {
             preferences.edit().putString(Updater.REQUIRED, saved).commit()
         }
