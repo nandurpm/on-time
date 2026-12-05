@@ -1,11 +1,14 @@
 package dev.ontime.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.clickable
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -311,17 +314,13 @@ fun Dashboard(
             }
         }
         ReminderHealthNotice()
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("This month", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(today.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())),
-                style = MaterialTheme.typography.labelLarge, color = Blue)
-        }
         HomeMonthlyCards(today, monthly, days, leaves, settings, clockFormat, recordedIn && !complete)
     }
 }
 
 private val homePolicyDefaults = AttendancePolicy()
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeMonthlyCards(
     today: LocalDate,
@@ -346,8 +345,6 @@ private fun HomeMonthlyCards(
         runCatching { compOffRemaining(today, days, leaves).toString().removeSuffix(".0") }
             .getOrNull()
     }
-    var showAllowances by rememberSaveable { mutableStateOf(false) }
-
     val firstGrace = settings["firstGraceMinutes"]?.toIntOrNull() ?: homePolicyDefaults.firstGraceMinutes
     val secondGrace = settings["secondGraceMinutes"]?.toIntOrNull() ?: homePolicyDefaults.secondGraceMinutes
     val weekday = settings["weekdayStart"]?.let(LocalTime::parse) ?: homePolicyDefaults.start
@@ -355,59 +352,137 @@ private fun HomeMonthlyCards(
     fun deadline(grace: Int): String {
         val weekdayCutoff = weekday.plusMinutes(grace.toLong()).format(clockFormat)
         val saturdayCutoff = saturday.plusMinutes(grace.toLong()).format(clockFormat)
-        return if (weekday == saturday) "Through $weekdayCutoff"
+        return if (weekday == saturday) "Until $weekdayCutoff"
         else "Weekdays through $weekdayCutoff · Saturdays through $saturdayCutoff"
     }
 
-    if (showAllowances) {
-        AlertDialog(
-            onDismissRequest = { showAllowances = false },
-            title = { Text("Late allowances") },
-            text = {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text("${firstGrace} min · ${totals.firstAllowanceLeft} of $firstLimit left")
-                    Text(deadline(firstGrace))
-                    Text("${secondGrace} min · ${totals.secondAllowanceLeft} of $secondLimit left")
-                    Text(deadline(secondGrace))
-                }
-            },
-            confirmButton = { TextButton(onClick = { showAllowances = false }) { Text("Done") } },
-        )
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("This month", Modifier.align(Alignment.CenterVertically).semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Surface(
+            Modifier.align(Alignment.CenterVertically),
+            color = PaleBlue, shape = RoundedCornerShape(50),
+        ) {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.DateRange, contentDescription = null, Modifier.size(18.dp), tint = Blue)
+                Text(today.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())),
+                    color = Blue, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (LocalDensity.current.fontScale >= 1.45f || maxWidth < 295.dp) 1 else 2
-        val cards: List<@Composable (Modifier) -> Unit> = listOf(
-            { modifier ->
-                MetricTile("Days worked", totals.daysWorked.toString().removeSuffix(".0"), Blue, modifier,
-                    detail = "Today in progress".takeIf { inProgress })
-            },
-            { modifier ->
-                MetricTile("Late allowances", "${totals.firstAllowanceLeft + totals.secondAllowanceLeft} left", Orange,
-                    modifier.clip(RoundedCornerShape(16.dp)).clickable(
-                        role = Role.Button,
-                        onClickLabel = "View allowance breakdown",
-                        onClick = { showAllowances = true },
-                    ), detail = "$firstGrace min · ${totals.firstAllowanceLeft}/$firstLimit left\n${deadline(firstGrace)}\n$secondGrace min · ${totals.secondAllowanceLeft}/$secondLimit left\n${deadline(secondGrace)}")
-            },
-            { modifier ->
-                MetricTile("Leave balances", "CL ${cl.toString().removeSuffix(".0")} days", Green, modifier,
-                    detail = coff?.let { "C-OFF $it days" } ?: "C-OFF: Review")
-            },
-            { modifier ->
-                MetricTile("Overtime", duration(totals.overtimeMinutes), Blue, modifier)
-            },
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            cards.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { card -> card(Modifier.weight(1f).fillMaxHeight().heightIn(min = 108.dp)) }
+        val stacked = maxWidth < 295.dp || LocalDensity.current.fontScale >= 1.45f
+        val daysWorked: @Composable (Modifier) -> Unit = { modifier ->
+            MonthlySummaryMetric("Days worked", totals.daysWorked.toString().removeSuffix(".0"), modifier,
+                highlighted = true, inProgress = inProgress)
+        }
+        val overtime: @Composable (Modifier) -> Unit = { modifier ->
+            MonthlySummaryMetric("Overtime", duration(totals.overtimeMinutes), modifier)
+        }
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                daysWorked(Modifier.fillMaxWidth())
+                overtime(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                daysWorked(Modifier.weight(1f).fillMaxHeight())
+                overtime(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    }
+
+    Section("") {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Late allowances", Modifier.align(Alignment.CenterVertically).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            StatusPill("${totals.firstAllowanceLeft + totals.secondAllowanceLeft} left", Orange)
+        }
+        MonthlyAllowanceRow(firstGrace, deadline(firstGrace), totals.firstAllowanceLeft, firstLimit)
+        HorizontalDivider(color = Line)
+        MonthlyAllowanceRow(secondGrace, deadline(secondGrace), totals.secondAllowanceLeft, secondLimit)
+    }
+
+    Section("Leave balances") {
+        val casual = "${cl.toString().removeSuffix(".0")} days"
+        val compensatory = coff?.let { "$it days" } ?: "Review"
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth < 225.dp || LocalDensity.current.fontScale >= 1.45f) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MonthlyLeaveBalance("CL", casual)
+                    HorizontalDivider(color = Line)
+                    MonthlyLeaveBalance("C-OFF", compensatory)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    MonthlyLeaveBalance("CL", casual, Modifier.weight(1f))
+                    VerticalDivider(Modifier.fillMaxHeight(), color = Line)
+                    MonthlyLeaveBalance("C-OFF", compensatory, Modifier.weight(1f))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MonthlySummaryMetric(
+    label: String,
+    value: String,
+    modifier: Modifier,
+    highlighted: Boolean = false,
+    inProgress: Boolean = false,
+) {
+    Surface(modifier, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line),
+        color = if (highlighted) PaleBlue else MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (highlighted) {
+                    Icon(Icons.Outlined.DateRange, contentDescription = null, Modifier.size(22.dp), tint = Blue)
+                } else {
+                    val tint = Blue
+                    Canvas(Modifier.size(22.dp)) {
+                        val stroke = 1.7.dp.toPx()
+                        drawCircle(tint, size.minDimension / 2 - stroke, style = Stroke(stroke))
+                        drawLine(tint, center, Offset(center.x, size.height * .25f), stroke)
+                        drawLine(tint, center, Offset(size.width * .69f, size.height * .61f), stroke)
+                    }
+                }
+                Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+            if (inProgress) StatusPill("Today in progress", Blue)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MonthlyAllowanceRow(grace: Int, deadline: String, remaining: Int, limit: Int) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.align(Alignment.CenterVertically)) {
+            Text("$grace-minute allowance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(deadline, style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+        StatusPill("$remaining of $limit left", if (remaining > 0) Green else Orange)
+    }
+}
+
+@Composable
+private fun MonthlyLeaveBalance(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = Muted)
+        Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
     }
 }
 
