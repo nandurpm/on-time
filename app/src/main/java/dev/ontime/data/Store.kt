@@ -480,7 +480,8 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             "profile" -> {
                 val row = json.fromJson(body, Profile::class.java)
                 require(key == "profile" && row.key == key)
-                dao.put(row)
+                // Cloud profile details never replace the device's selected image URI.
+                dao.put(row.copy(photo = dao.profile().first()?.photo.orEmpty()))
             }
             "holiday" -> {
                 val row = json.fromJson(body, Holiday::class.java)

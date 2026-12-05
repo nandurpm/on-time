@@ -11,6 +11,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.Dp
+import dev.ontime.cloud.Cloud
 import dev.ontime.data.Profile
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
@@ -65,5 +66,21 @@ internal fun ProfileAvatar(profile: Profile, size: Dp) {
             Box(contentAlignment = Alignment.Center) { Text(initials) }
         }
     }
-    if (profile.photo.isBlank()) placeholder() else ProfilePhoto(profile.photo, size, placeholder)
+    val context = LocalContext.current
+    val generation by Cloud.profilePhotoSession.collectAsState()
+    key(generation) {
+        val cloudPhoto by produceState<Bitmap?>(null, context, generation) {
+            Cloud.profilePhoto(context, generation) { value = it }
+        }
+        val cloudOrPlaceholder: @Composable () -> Unit = {
+            val photo = cloudPhoto
+            if (photo == null) placeholder()
+            else Image(
+                photo.asImageBitmap(), "Profile photograph",
+                Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop,
+            )
+        }
+        if (profile.photo.isBlank()) cloudOrPlaceholder()
+        else ProfilePhoto(profile.photo, size, cloudOrPlaceholder)
+    }
 }
