@@ -186,26 +186,6 @@ fun Dashboard(
             }
         }
         DashboardClock(zone, today, clockFormat, profile)
-        val priorOpen = days.filter { it.date < today.toString() && it.inAt != null && it.outAt == null }
-            .maxByOrNull { it.date }
-        priorOpen?.let { entry ->
-            Section("Missing Punch Out") {
-                val arrival = entry.inAt ?: 0L
-                val canPunchOut = now.toInstant().toEpochMilli() - arrival < Duration.ofHours(24).toMillis()
-                Text(
-                    if (canPunchOut) "You did not punch out on ${entry.date}. Punch out now or review it in History."
-                    else "You did not punch out on ${entry.date}. Use History to correct it.",
-                    color = Orange,
-                )
-                if (canPunchOut) {
-                    SwipePunchAction("Punch Out for ${entry.date}", PunchSwipeKind.OUT, !busy && !verifying,
-                        onAccessiblePunch = { openHistory(entry.date) }) { punch(false, prior = entry) }
-                }
-                OutlinedButton(onClick = { openHistory(entry.date) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Review in History")
-                }
-            }
-        }
         Section("") {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -323,6 +303,26 @@ fun Dashboard(
                 }
             }
         }
+        val priorOpen = days.filter { it.date < today.toString() && it.inAt != null && it.outAt == null }
+            .maxByOrNull { it.date }
+        priorOpen?.let { entry ->
+            Section("Missing Punch Out") {
+                val arrival = entry.inAt ?: 0L
+                val canPunchOut = now.toInstant().toEpochMilli() - arrival < Duration.ofHours(24).toMillis()
+                Text(
+                    if (canPunchOut) "You did not punch out on ${entry.date}. Punch out now or review it in History."
+                    else "You did not punch out on ${entry.date}. Use History to correct it.",
+                    color = Orange,
+                )
+                if (canPunchOut) {
+                    SwipePunchAction("Punch Out for ${entry.date}", PunchSwipeKind.OUT, !busy && !verifying,
+                        onAccessiblePunch = { openHistory(entry.date) }) { punch(false, prior = entry) }
+                }
+                OutlinedButton(onClick = { openHistory(entry.date) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Review in History")
+                }
+            }
+        }
         ReminderHealthNotice()
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("This month", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -361,16 +361,18 @@ private fun HomeMonthlyCards(
     }
     var showAllowances by rememberSaveable { mutableStateOf(false) }
 
-    if (showAllowances) {
-        val weekday = settings["weekdayStart"]?.let(LocalTime::parse) ?: homePolicyDefaults.start
-        val saturday = settings["saturdayStart"]?.let(LocalTime::parse) ?: homePolicyDefaults.start
-        fun deadline(grace: Int): String {
-            val weekdayCutoff = weekday.plusMinutes(grace.toLong()).format(clockFormat)
-            val saturdayCutoff = saturday.plusMinutes(grace.toLong()).format(clockFormat)
-            return if (weekday == saturday) "Through $weekdayCutoff"
-            else "Weekdays through $weekdayCutoff · Saturdays through $saturdayCutoff"
-        }
+    val firstGrace = settings["firstGraceMinutes"]?.toIntOrNull() ?: homePolicyDefaults.firstGraceMinutes
+    val secondGrace = settings["secondGraceMinutes"]?.toIntOrNull() ?: homePolicyDefaults.secondGraceMinutes
+    val weekday = settings["weekdayStart"]?.let(LocalTime::parse) ?: homePolicyDefaults.start
+    val saturday = settings["saturdayStart"]?.let(LocalTime::parse) ?: homePolicyDefaults.start
+    fun deadline(grace: Int): String {
+        val weekdayCutoff = weekday.plusMinutes(grace.toLong()).format(clockFormat)
+        val saturdayCutoff = saturday.plusMinutes(grace.toLong()).format(clockFormat)
+        return if (weekday == saturday) "Through $weekdayCutoff"
+        else "Weekdays through $weekdayCutoff · Saturdays through $saturdayCutoff"
+    }
 
+    if (showAllowances) {
         AlertDialog(
             onDismissRequest = { showAllowances = false },
             title = { Text("Late allowances") },
@@ -379,10 +381,10 @@ private fun HomeMonthlyCards(
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("First window · ${totals.firstAllowanceLeft} of $firstLimit left")
-                    Text(deadline(settings["firstGraceMinutes"]?.toIntOrNull() ?: homePolicyDefaults.firstGraceMinutes))
-                    Text("Second window · ${totals.secondAllowanceLeft} of $secondLimit left")
-                    Text(deadline(settings["secondGraceMinutes"]?.toIntOrNull() ?: homePolicyDefaults.secondGraceMinutes))
+                    Text("${firstGrace} min · ${totals.firstAllowanceLeft} of $firstLimit left")
+                    Text(deadline(firstGrace))
+                    Text("${secondGrace} min · ${totals.secondAllowanceLeft} of $secondLimit left")
+                    Text(deadline(secondGrace))
                 }
             },
             confirmButton = { TextButton(onClick = { showAllowances = false }) { Text("Done") } },
@@ -402,7 +404,7 @@ private fun HomeMonthlyCards(
                         role = Role.Button,
                         onClickLabel = "View allowance breakdown",
                         onClick = { showAllowances = true },
-                    ), detail = "View breakdown")
+                    ), detail = "$firstGrace min · ${totals.firstAllowanceLeft}/$firstLimit left\n${deadline(firstGrace)}\n$secondGrace min · ${totals.secondAllowanceLeft}/$secondLimit left\n${deadline(secondGrace)}")
             },
             { modifier ->
                 MetricTile("Leave balances", "CL ${cl.toString().removeSuffix(".0")} days", Green, modifier,
@@ -446,6 +448,8 @@ private fun DashboardClock(zone: ZoneId, date: LocalDate, format: DateTimeFormat
             StatusPill(deviceGreeting(now.toInstant()), Blue)
             if (profile.name.isNotBlank()) Text(profile.name,
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            listOf(profile.company, profile.designation).map(String::trim).filter(String::isNotEmpty)
+                .forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted) }
         }
     }
     val clockBlock: @Composable (Modifier) -> Unit = { modifier ->

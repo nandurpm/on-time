@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.media.AudioAttributes
+import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -153,7 +155,14 @@ object Reminders {
         for ((id, title, importance) in listOf(
             Triple("urgent", "Urgent reminders", NotificationManager.IMPORTANCE_HIGH),
             Triple("reminders", "Attendance reminders", NotificationManager.IMPORTANCE_DEFAULT),
-        )) manager.createNotificationChannel(NotificationChannel(id, title, importance))
+        )) {
+            val channel = NotificationChannel(id, title, importance)
+            channel.setSound(
+                Settings.System.DEFAULT_NOTIFICATION_URI,
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build(),
+            )
+            manager.createNotificationChannel(channel)
+        }
     }
 
 }
