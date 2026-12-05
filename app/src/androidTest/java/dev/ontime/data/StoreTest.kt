@@ -29,6 +29,16 @@ class StoreTest {
         store=Store(db,testClock)
     }
     @After fun close(){ db.close() }
+    @Test fun cloudProfileUpdatesKeepTheLocallySelectedPhoto() = runBlocking {
+        val existingUri = "content://local/photo"
+        db.records().put(Profile(name = "Before", photo = existingUri))
+        val remote = com.google.gson.Gson().toJson(Profile(name = "After", photo = "content://ignored"))
+        Assert.assertTrue(store.applyRemote("profile", "profile", remote, 1))
+        val updated = store.profile.first()
+        Assert.assertEquals("After", updated.name)
+        Assert.assertEquals(existingUri, updated.photo)
+    }
+
     @Test fun punchQueueIsDurableOrderedAndIdempotent() = runBlocking {
         store.punchIn()
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)

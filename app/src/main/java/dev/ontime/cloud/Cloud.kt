@@ -98,6 +98,40 @@ object Cloud {
     internal val lock = Mutex()
     private val refreshLock = Mutex()
     private val message = MutableStateFlow<String?>(null)
+    private val photoSession = MutableStateFlow(0L)
+    internal val profilePhotoSession = photoSession.asStateFlow()
+
+    internal suspend fun profilePhoto(
+        context: Context,
+        generation: Long,
+        publish: (android.graphics.Bitmap?) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val c = context.applicationContext
+        val account = try {
+            Store.get(c).boundAccount()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext
+        val job = currentCoroutineContext()[Job]
+        val current = { job?.isActive != false && photoSession.value == generation && email(c) != null }
+        if (!current()) return@withContext
+        CloudProfilePhoto.cached(c, account, current)?.let { if (current()) publish(it) }
+        val token = try {
+            lock.withLock { if (current()) access(c) else null }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext
+        CloudProfilePhoto.refresh(c, account, token, current, publish)
+    }
+
+    private fun resetProfilePhoto(c: Context) {
+        photoSession.update { it + 1 }
+        CloudProfilePhoto.clear(c)
+    }
     internal fun describe(c: Context, text: String) {
         prefs(c).edit().putString("status",text).apply()
         message.value = text
@@ -207,6 +241,7 @@ object Cloud {
         Store.get(c).bindAccount(user.getString("id"))
         saveSession(c,session)
         prefs(c).edit().remove("pkce").remove("pkce_at").putString("email",email).apply()
+        photoSession.update { it + 1 }
         describe(c,"Sync pending")
         sync(c)
     }
@@ -231,6 +266,7 @@ object Cloud {
         scope.launch { lock.withLock {
             val token = runCatching { Vault.get(c,"session")?.let(::JSONObject)?.getString("access_token") }.getOrNull()
             prefs(c).edit().remove("session").remove("pkce").remove("email").commit()
+            resetProfilePhoto(c)
             WorkManager.getInstance(c).cancelUniqueWork("ontime-periodic")
             val revoked = token == null || runCatching { request("/auth/v1/logout?scope=local",token,JSONObject()) }.isSuccess
             describe(c,if(revoked) "Signed out · local records retained" else "Signed out locally · remote logout unavailable")
@@ -240,6 +276,7 @@ object Cloud {
         require(email(context) == null) { "Sign out before unlinking this device." }
         Store.get(context).unlinkAccount()
         prefs(context).edit().clear().commit()
+        resetProfilePhoto(context)
         describe(context, "Device unlinked · local records retained")
     } }
 
@@ -251,6 +288,7 @@ object Cloud {
         withContext(NonCancellable) {
             Store.get(context).unlinkAccount()
             prefs(context).edit().clear().commit()
+            resetProfilePhoto(context)
             WorkManager.getInstance(context).cancelUniqueWork("ontime-periodic")
             describe(context,"Cloud account deleted · local records retained")
         }
