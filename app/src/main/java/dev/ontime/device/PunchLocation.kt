@@ -9,44 +9,14 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 class DevicePrefs(context: Context) {
     val prefs = context.getSharedPreferences("device_preferences", Context.MODE_PRIVATE)
-    val biometric get() = prefs.getBoolean("biometric", true)
     val gps get() = prefs.getBoolean("gps", false)
-    val manual get() = prefs.getBoolean("manual", true)
-}
-
-fun verifyPunch(activity: FragmentActivity, enabled: Boolean, onResult: (Boolean, String) -> Unit) {
-    if (!enabled) {
-        onResult(true, "Manual punch")
-        return
-    }
-    val strength = BiometricManager.Authenticators.BIOMETRIC_WEAK
-    if (BiometricManager.from(activity).canAuthenticate(strength) != BiometricManager.BIOMETRIC_SUCCESS) {
-        if (!DevicePrefs(activity).manual) {
-            onResult(false, "Device biometrics unavailable. Review your verification settings.")
-            return
-        }
-        onResult(true, "Manual fallback")
-        return
-    }
-    val callback = object : BiometricPrompt.AuthenticationCallback() {
-        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onResult(true, "Device verified")
-        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onResult(false, errString.toString())
-    }
-    BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback).authenticate(
-        BiometricPrompt.PromptInfo.Builder().setTitle("Verify attendance punch")
-            .setSubtitle("Authenticate on this phone").setAllowedAuthenticators(strength)
-            .setNegativeButtonText("Cancel").build()
-    )
 }
 
 @Suppress("MissingPermission", "DEPRECATION")

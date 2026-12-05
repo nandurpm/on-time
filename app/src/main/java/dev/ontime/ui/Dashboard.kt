@@ -101,7 +101,6 @@ fun Dashboard(
     val complete = day?.outAt != null
     var permission by remember(today) { mutableIntStateOf(0) }
     var extra by remember(today, day?.extraWork) { mutableStateOf(day?.extraWork.orEmpty()) }
-    var verifying by remember { mutableStateOf(false) }
     val usedPermissions = MonthlyUsage(
         oneHour = monthly.any { it.permissionMinutes == 60 },
         twoHours = monthly.any { it.permissionMinutes == 120 },
@@ -119,13 +118,12 @@ fun Dashboard(
         else -> emptyList()
     }.map { it.minutes }
     var askShift by remember(today) { mutableStateOf(false) }
-    val prefs = DevicePrefs(activity)
     val haptic = LocalHapticFeedback.current
     var accessiblePunch by remember(today) { mutableStateOf<Boolean?>(null) }
     val workMinutes = if (complete) day!!.workedMinutes
         else day?.inAt?.let { ((now.toInstant().toEpochMilli() - it) / 60000).toInt().coerceAtLeast(0) } ?: 0
     fun punch(isIn: Boolean, shift: PunchShift = PunchShift.REGULAR, prior: Day? = null) {
-        if (!daysLoaded || busy || verifying || (if (isIn) recordedIn else prior == null && (!recordedIn || complete))) return
+        if (!daysLoaded || busy || (if (isIn) recordedIn else prior == null && (!recordedIn || complete))) return
         if (isIn && punchInBlockedReason != null) return
         if (isIn && !off && shift == PunchShift.REGULAR && requiresShiftChoice(ZonedDateTime.now(zone).toLocalTime(), middayCutoff)) {
             askShift = true
@@ -137,23 +135,14 @@ fun Dashboard(
             return
         }
         val permissionMinutes = permission.takeIf { prior == null && !off && it in available } ?: 0
-        verifying = true
-        verifyPunch(activity, prefs.biometric) { allowed, note ->
-            if (!allowed) run(note) {}
-            else {
-                val timestamp = System.currentTimeMillis()
-                val stamp = displayTime(timestamp, zone)
-                run(if (isIn) "Punch In saved at $stamp" else "Punch Out saved at $stamp") {
-                    val fix = if (prefs.gps) captureLocation(activity)?.let {
-                        Fix(it.latitude, it.longitude, it.accuracy, it.time)
-                    } else null
-                    if (isIn) store.punchIn(fix, timestamp, choice, shift)
-                    else store.punchOut(permissionMinutes, choice, fix, timestamp, prior?.date)
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    Reminders.schedule(activity)
-                }
-            }
-            verifying = false
+        val timestamp = System.currentTimeMillis()
+        val stamp = displayTime(timestamp, zone)
+        run(if (isIn) "Punch In saved at $stamp" else "Punch Out saved at $stamp") {
+            val fix = captureLocation(activity)?.let { Fix(it.latitude, it.longitude, it.accuracy, it.time) }
+            if (isIn) store.punchIn(fix, timestamp, choice, shift)
+            else store.punchOut(permissionMinutes, choice, fix, timestamp, prior?.date)
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            Reminders.schedule(activity)
         }
     }
 
@@ -226,7 +215,7 @@ fun Dashboard(
                 val punchLabel = if (isPunchIn) "Punch In" else "Punch Out"
                 val waitingForChoice = off && extra !in listOf("OT", "C-OFF")
                 val blockedReason = punchInBlockedReason.takeIf { isPunchIn }
-                val enabled = daysLoaded && !busy && !verifying && !waitingForChoice && blockedReason == null
+                val enabled = daysLoaded && !busy && !waitingForChoice && blockedReason == null
                 val selectedPermission = permission.takeIf { it in available } ?: 0
                 val adjustedTarget = target?.minusSeconds(selectedPermission * 60L)
 
@@ -240,7 +229,7 @@ fun Dashboard(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("OT", "C-OFF").forEach { selection ->
                             FilterChip(extra == selection, { extra = selection }, { Text(selection) },
-                                enabled = !busy && !verifying)
+                                enabled = !busy)
                         }
                     }
                 }
@@ -253,14 +242,13 @@ fun Dashboard(
                         (listOf(0) + available).forEach { minutes ->
                             FilterChip(selectedPermission == minutes, { permission = minutes }, {
                                 Text(if (minutes == 0) "None" else "${minutes / 60}h")
-                            }, enabled = !busy && !verifying)
+                            }, enabled = !busy)
                         }
                     }
                 }
 
                 val summary = when {
                     !daysLoaded -> "Loading today’s attendance…"
-                    verifying -> "Waiting for punch verification…"
                     busy -> "Saving the punch…"
                     blockedReason != null -> blockedReason
                     waitingForChoice -> "Choose OT or C-OFF to continue."
@@ -291,12 +279,11 @@ fun Dashboard(
                     color = if (warning) Orange else Muted,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (verifying) LinearProgressIndicator(Modifier.fillMaxWidth())
                 SwipePunchAction(
                     punchLabel,
                     if (isPunchIn) PunchSwipeKind.IN else PunchSwipeKind.OUT,
                     enabled,
-                    saving = busy && !verifying,
+                    saving = busy,
                     onAccessiblePunch = { accessiblePunch = isPunchIn },
                 ) {
                     punch(isPunchIn)
@@ -315,7 +302,7 @@ fun Dashboard(
                     color = Orange,
                 )
                 if (canPunchOut) {
-                    SwipePunchAction("Punch Out for ${entry.date}", PunchSwipeKind.OUT, !busy && !verifying,
+                    SwipePunchAction("Punch Out for ${entry.date}", PunchSwipeKind.OUT, !busy,
                         onAccessiblePunch = { openHistory(entry.date) }) { punch(false, prior = entry) }
                 }
                 OutlinedButton(onClick = { openHistory(entry.date) }, modifier = Modifier.fillMaxWidth()) {

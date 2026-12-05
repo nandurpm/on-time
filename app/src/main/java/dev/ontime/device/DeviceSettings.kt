@@ -45,8 +45,6 @@ private fun Toggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
 fun DeviceSettings(section: String) {
     val context = LocalContext.current
     val prefs = remember { DevicePrefs(context) }
-    var biometric by remember { mutableStateOf(prefs.biometric) }
-    var manual by remember { mutableStateOf(prefs.manual) }
     var gps by remember { mutableStateOf(prefs.gps) }
     val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         gps = result.values.any { it }
@@ -54,17 +52,6 @@ fun DeviceSettings(section: String) {
     }
     var alarmStatus by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (section == "biometrics") {
-        DeviceSettingHeading("Punch verification", "Choose how punches are verified on this phone.")
-        Toggle("Verify with phone biometrics", biometric) {
-            biometric = it
-            prefs.prefs.edit().putBoolean("biometric", it).apply()
-        }
-        if (biometric) Toggle("Allow manual fallback when unavailable", manual) {
-            manual = it
-            prefs.prefs.edit().putBoolean("manual", it).apply()
-        }
-        }
         if (section == "location") {
         Toggle("Save location with each punch", gps) {
             if (it) location.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))

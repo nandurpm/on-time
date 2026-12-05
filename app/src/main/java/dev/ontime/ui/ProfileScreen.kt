@@ -80,7 +80,7 @@ fun ProfileScreen(
     val groups = linkedMapOf(
         "Account" to listOf("Personal details", "Cloud account"),
         "Attendance configuration" to listOf("Work schedule & rules", "Work calendar"),
-        "App preferences" to listOf("Biometrics", "Location", "Notifications & reminders", "Appearance", "Backup & restore", "App updates"),
+        "App preferences" to listOf("Location", "Notifications & reminders", "Appearance", "Backup & restore", "App updates"),
         "Support" to listOf("Help & support", "Welcome information", "About ON TIME"),
     )
     androidx.activity.compose.BackHandler(isCurrent && section.isNotEmpty()) { section = "" }
@@ -132,7 +132,6 @@ fun ProfileScreen(
                     "Personal details" -> "Name, phone and profile photo"
                     "Work schedule & rules" -> "Shift times and attendance policy"
                     "Work calendar" -> "Holidays and weekly schedule"
-                    "Biometrics" -> "Fingerprint verification and manual fallback"
                     "Location" -> "Save location with attendance punches"
                     "Notifications & reminders" -> "Punch alerts and exact alarm settings"
                     "Appearance" -> "Light, dark or system theme"
@@ -297,7 +296,6 @@ fun ProfileScreen(
                                     }
                                 }
                             }
-                            "Biometrics" -> DeviceSettings("biometrics")
                             "Location" -> DeviceSettings("location")
                             "Notifications & reminders" -> DeviceSettings("reminders")
                             "App updates" -> DeviceSettings("updates")

@@ -6,7 +6,7 @@ import android.os.Build
 import android.service.quicksettings.TileService
 import dev.ontime.ui.MainActivity
 
-/** Opens the normal swipe and biometric flow without modifying attendance from System UI. */
+/** Opens the normal swipe-to-punch flow without modifying attendance from System UI. */
 class PunchTile : TileService() {
     override fun onClick() {
         super.onClick()
