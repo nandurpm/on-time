@@ -2,73 +2,67 @@ package dev.ontime.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.ontime.device.Reminders
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NotificationPermissionGateTest {
-    @Test fun appWideBlockHidesOnboardingAndReturningFromSettingsUnlocksIt() {
+    // CI runs this class first on the fresh emulator, before any other test grants permission.
+    @Test fun freshInstallRequiresNativeNotificationGrantBeforeOnboarding() {
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val automation = instrumentation.uiAutomation
         val permission = Manifest.permission.POST_NOTIFICATIONS
-        val packageName = context.packageName
         val welcome = context.getSharedPreferences("welcome", 0)
-        val hadDone = welcome.contains("done")
-        val wasDone = welcome.getBoolean("done", false)
-        val hadIntro = welcome.contains("intro_acknowledged")
-        val wasIntro = welcome.getBoolean("intro_acknowledged", false)
-        fun setAppOp(mode: String) {
-            automation.executeShellCommand("appops set $packageName POST_NOTIFICATION $mode").use { fd ->
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
-            }
-        }
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        assertEquals("The test must start on a clean Android 13+ install",
+            PackageManager.PERMISSION_DENIED, context.checkSelfPermission(permission))
+        assertTrue(welcome.edit().putBoolean("done", false).putBoolean("intro_acknowledged", true).commit())
         try {
-            if (Build.VERSION.SDK_INT >= 33) automation.grantRuntimePermission(packageName, permission)
-            assertTrue(welcome.edit().putBoolean("done", false).putBoolean("intro_acknowledged", true).commit())
-            setAppOp("ignore")
-            assertFalse(Reminders.appNotificationsAllowed(context))
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                assertVisible("Notifications required")
-                assertFalse(hasText(automation.rootInActiveWindow, "Use on this device"))
-                scenario.moveToState(Lifecycle.State.CREATED)
-                setAppOp("allow")
-                scenario.moveToState(Lifecycle.State.RESUMED)
-                assertVisible("Use on this device")
-                assertFalse(hasText(automation.rootInActiveWindow, "Notifications required"))
+            ActivityScenario.launch(MainActivity::class.java).use {
+                awaitText("Notifications required")
+                click(awaitText("Allow notifications"), "ON TIME's permission button")
+                click(awaitText("Allow"), "Android's native permission button")
+                awaitText("Use on this device")
+                assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
+                assertTrue("The gate must disappear after granting permission",
+                    findText(automation.rootInActiveWindow, "Notifications required") == null)
             }
         } finally {
-            setAppOp("default")
-            welcome.edit().apply {
-                if (hadDone) putBoolean("done", wasDone) else remove("done")
-                if (hadIntro) putBoolean("intro_acknowledged", wasIntro) else remove("intro_acknowledged")
-            }.commit()
+            welcome.edit().remove("done").remove("intro_acknowledged").commit()
         }
     }
 
-    private fun assertVisible(label: String) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val deadline = SystemClock.elapsedRealtime() + 5_000
-        do {
-            instrumentation.waitForIdleSync()
-            if (hasText(instrumentation.uiAutomation.rootInActiveWindow, label)) return
-            SystemClock.sleep(50)
-        } while (SystemClock.elapsedRealtime() < deadline)
-        throw AssertionError("Did not see '$label' in ON TIME")
+    private fun click(start: AccessibilityNodeInfo, label: String) {
+        var node: AccessibilityNodeInfo? = start
+        while (node != null && !node.isClickable) node = node.parent
+        assertTrue("Could not click $label", node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
     }
 
-    private fun hasText(node: AccessibilityNodeInfo?, label: String): Boolean =
-        node != null && (node.text?.toString() == label ||
-            (0 until node.childCount).any { hasText(node.getChild(it), label) })
+    private fun awaitText(label: String): AccessibilityNodeInfo {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        do {
+            instrumentation.waitForIdleSync()
+            findText(instrumentation.uiAutomation.rootInActiveWindow, label)?.let { return it }
+            SystemClock.sleep(100)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        throw AssertionError("Did not see '$label' in the active window")
+    }
+
+    private fun findText(node: AccessibilityNodeInfo?, label: String): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.text?.toString() == label) return node
+        return (0 until node.childCount).firstNotNullOfOrNull { findText(node.getChild(it), label) }
+    }
 }

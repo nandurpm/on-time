@@ -74,4 +74,6 @@ jobs:
         with:
           api-level: 33
           arch: x86_64
-          script: ./gradlew connectedDebugAndroidTest
+          script: >-
+            ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.ontime.ui.NotificationPermissionGateTest &&
+            ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ontime.ui.NotificationPermissionGateTest
