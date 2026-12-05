@@ -114,15 +114,21 @@ object AttendanceEngine {
         used: MonthlyUsage = MonthlyUsage(), policy: AttendancePolicy = AttendancePolicy(),
         holiday: Boolean = false, permission: Permission? = null, extra: ExtraWork? = null,
         shift: PunchShift? = null, elapsed: Duration? = null, overnight: Boolean = false,
-        scheduledSecondShift: Boolean = true
+        scheduledSecondShift: Boolean = true, wholeHourOvertime: Boolean = true
     ): DayResult {
         require(end == null || overnight || end >= start) { "Punch Out must follow Punch In." }
+        fun creditedOvertime(minutes: Long, minimum: Int = 0): Long = when {
+            minutes < minimum -> 0
+            wholeHourOvertime -> minutes / 60 * 60
+            else -> minutes
+        }
+
         val arrival = start.truncatedTo(ChronoUnit.MINUTES)
         val worked = end?.let { ((elapsed ?: Duration.between(start, it)).toMinutes() - policy.breakMinutes).coerceAtLeast(0) } ?: 0
         if (holiday || date.dayOfWeek !in policy.workingDays) {
             return if (end == null) DayResult(DayStatus.OPEN) else DayResult(
                 DayStatus.EXTRA_WORK, workedMinutes = worked,
-                overtimeMinutes = if (extra == ExtraWork.OT) worked else 0, extra = extra
+                overtimeMinutes = if (extra == ExtraWork.OT) creditedOvertime(worked) else 0, extra = extra
             )
         }
         if (shift !in setOf(PunchShift.SECOND_SHIFT, PunchShift.HALF_DAY) && isAfterPunchInCutoff(start, policy.latestStart)) {
@@ -144,7 +150,7 @@ object AttendanceEngine {
             val overtime = (worked - SECOND_SHIFT_WORK_MINUTES).coerceAtLeast(0)
             val minimum = if (date.dayOfWeek == DayOfWeek.SATURDAY) policy.saturdayOtMinimum else policy.weekdayOtMinimum
             return DayResult(status, workedMinutes = worked, secondShift = true, permission = applied,
-                overtimeMinutes = if (overtime >= minimum) overtime else 0)
+                overtimeMinutes = creditedOvertime(overtime, minimum))
         }
         if (shift == PunchShift.SECOND_SHIFT || shift == PunchShift.HALF_DAY) {
             val second = shift == PunchShift.SECOND_SHIFT
@@ -154,7 +160,7 @@ object AttendanceEngine {
             return DayResult(
                 if (second && worked >= SECOND_SHIFT_WORK_MINUTES) DayStatus.FULL_DAY else DayStatus.HALF_DAY,
                 late = !second, workedMinutes = worked, secondShift = second,
-                overtimeMinutes = if (second && overtime >= minimum) overtime else 0,
+                overtimeMinutes = if (second) creditedOvertime(overtime, minimum) else 0,
             )
         }
         val lateBy = Duration.between(policy.start, arrival).toMinutes()
@@ -180,7 +186,7 @@ object AttendanceEngine {
         val ot = (Duration.between(otFrom, end).toMinutes() + if (overnight) 1440 else 0).coerceAtLeast(0)
         val minimum = if (saturday) policy.saturdayOtMinimum else policy.weekdayOtMinimum
         return DayResult(if (present) DayStatus.FULL_DAY else DayStatus.HALF_DAY, late, worked,
-            if (ot >= minimum) ot else 0, allowance, applied, secondShift)
+            creditedOvertime(ot, minimum), allowance, applied, secondShift)
     }
 
     fun usageBefore(date: LocalDate, history: Map<LocalDate, DayResult>): MonthlyUsage =

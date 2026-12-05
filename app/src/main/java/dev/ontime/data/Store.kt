@@ -124,7 +124,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     private suspend fun newDay(date:LocalDate,stamp:Long,v:Map<String,String>):Day {
         // Snapshot the policy that applies to this work date, including the timezone.
         return Day(date=date.toString(),inAt=stamp,zone=zone(v).id,
-            rules=json.toJson(withCurrentDeparturePolicy(v.filterKeys { it in policyKeys })),isHoliday=dao.holiday(date.toString())?.enabled==true)
+            rules=json.toJson(withCurrentDeparturePolicy(v.filterKeys { it in policyKeys }) + (wholeHourOvertimeKey to "true")),isHoliday=dao.holiday(date.toString())?.enabled==true)
     }
     private fun encode(fix:Fix?):String? = fix?.let {
         require(it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 && it.accuracy.isFinite() && it.accuracy>=0)
@@ -238,7 +238,8 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             val extra=when(row.extraWork) { "OT" -> ExtraWork.OT; "C-OFF" -> ExtraWork.C_OFF; else -> null }
             val result = AttendanceEngine.evaluate(day, start.toLocalTime(), end?.toLocalTime(), used, p,
                 row.isHoliday, permission, extra, shift, elapsed.takeIf { shift != null || overnight }, overnight,
-                scheduledSecondShift = v[SCHEDULED_SECOND_SHIFT] == "true")
+                scheduledSecondShift = v[SCHEDULED_SECOND_SHIFT] == "true",
+                wholeHourOvertime = v[wholeHourOvertimeKey] == "true")
             require(result.status!=DayStatus.BLOCKED) { "Normal Punch In closes at ${p.latestStart}." }
             val conversion=v["coffMinutesPerDay"]?.toIntOrNull()
             val credits=if(extra==ExtraWork.C_OFF && conversion!=null && conversion>0)
@@ -557,6 +558,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
 
     companion object {
         // Absent in historical Day.rules; those closed days keep their original departure policy.
+        private const val wholeHourOvertimeKey = "wholeHourOvertime"
         private const val departurePolicyKey="departurePolicyVersion"
         private const val currentDepartureVersion=2
         private val policyKeys=setOf("weekdayStart","saturdayStart","weekdayEnd","saturdayEnd","weekdayEarly","saturdayEarly",

@@ -22,7 +22,7 @@ On two clean installs, sign in with the same disposable account. Record and sync
 
 With another disposable GitHub account, confirm that the first account's punches never appear. Test cloud deletion on a disposable account only. Cloud deletion removes the remote account and its records. The app retains local records on the device.
 
-The Saturday OT default is provisional. C-OFF conversion needs a configured minutes-per-day value. Reports use actual local records. The default attendance percentage is (full-day equivalents + half-day equivalents) divided by scheduled working days, multiplied by 100. Paid leave inclusion is configurable.
+The default Saturday OT start is 15:30. New records credit only completed overtime hours. C-OFF conversion needs a configured minutes-per-day value. Reports use actual local records. The default attendance percentage is (full-day equivalents + half-day equivalents) divided by scheduled working days, multiplied by 100. Paid leave inclusion is configurable.
 
 ## Sync history retention
 
