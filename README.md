@@ -1,26 +1,37 @@
 # ON TIME
-Personal Attendance & Punch Tracker for Android 8.0 and later. The phone stores daily punches locally. Configure cloud access for GitHub login and multi-device backup. This is a personal reference application.
 
-## Build and test
-Install JDK 17, Android SDK platform 35, Android build tools 35.0.0. The checked-in wrapper downloads and verifies Gradle 8.11.1. Open the repository in Android Studio or run from its root:
+ON TIME is a **local-first Android attendance and punch tracker**. Record an IN and OUT punch, see how the configured schedule classifies the day, and export a personal attendance report. It is a personal reference, not an employer payroll or attendance system.
 
-    ./gradlew testDebugUnitTest assembleDebug lintDebug
-    ./gradlew connectedDebugAndroidTest
+[Download the current signed Android release](https://github.com/nandurpm/on-time/releases/latest) · [User and maintainer handbook](docs/wiki/Home.md) · [Changelog](CHANGELOG.md)
 
-The debug APK path is `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions uses the same build command and uploads the result as **ON-TIME-debug**. Download and extract the artifact before opening the APK on Android.
+## What you can do
 
-## Configuration
-The cloud integration reads SUPABASE_URL and SUPABASE_ANON_KEY from environment variables or Gradle properties. The checked-in public client configuration is a fallback. Only a publishable client key belongs in the APK. See [cloud setup](docs/cloud.md) for migrations, authentication redirects and user isolation.
+| Area | What it covers |
+| --- | --- |
+| **Home** | Swipe to punch IN or OUT, see saved times and today's status, and track remaining late allowances. A confirmed accessibility action is available. |
+| **History** | Review attendance and missing punches, request corrections with a reason, and record eligible leave. |
+| **Reports** | View monthly or yearly totals, then save or share PDF and Excel reports. |
+| **Profile** | Edit personal details, work rules, reminders, appearance, location, backups, and optional cloud sign-in. |
 
-## Signed releases
-Create a GitHub environment named `release` with secrets `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_ALIAS` and `SIGNING_KEY_PASSWORD`. Back up the keystore privately and reuse it for all production releases. The tag workflow builds and tests tags of the form `v1.2.3`. Release APKs use a monotonically increasing Android version code derived from the version tag. You can also run **Signed release** from `main` with **Publish** unchecked to verify a signed candidate without changing the public release feed. Releases include ON-TIME.apk and ON-TIME.apk.sha256. Debug and production APKs have different signing identities. Export local records before changing between them.
+ON TIME supports Android 8.0 (API 26) and newer. Attendance is saved on the device first. Optional Supabase sign-in provides account-scoped sync; the app does not need a cloud account for local punching.
 
-## Default attendance rules
-The work calendar uses Asia/Kolkata. Monday–Friday is 08:15–17:00 and Saturday is 08:15–15:30. Local clock minutes determine the arrival band. The first three late arrivals through 08:20 use the first allowance. Later arrivals through 08:30 can use the second set of three. The second allowance can also cover earlier arrivals after the first set runs out. Allowances reset each calendar month.
+## Start here
 
-Punch corrections require a reason and are limited to five per account per calendar month. The correction quota resets at midnight India time (Asia/Kolkata) on the first of the month.
+1. Download **ON-TIME.apk** from the official [Releases](https://github.com/nandurpm/on-time/releases/latest) page. Update an existing signed installation in place; do not uninstall it first.
+2. Allow app notifications and check the work schedule in Profile. Check Android reminder permissions if you rely on alerts.
+3. Open **Home** and swipe to punch. Use **History** to confirm the saved record and **Reports** to export it.
 
-Swipe to Punch In or Punch Out. A screen-reader action is available with an explicit confirmation. On working days, a punch from 08:31 through 12:30 asks whether to record Half Day or Second Shift. Punch-in closes after 12:30. Second Shift arrivals through 11:30 have a full-day target of 19:45. Arrivals from 11:31 through 12:30 have a full-day target of 20:45. A departure before the normal shift end (17:00 on weekdays, 15:30 on Saturdays) is Absent. A departure at or after the normal shift end earns Half Day until the full-day target is reached. A valid one-hour or two-hour permission reduces the full-day target by that amount. An explicitly selected Half Day cannot use permission. Second Shift reminders use the scheduled full-day target. A new regular punch-out before the scheduled end still counts as a half-day unless covered by a valid permission. An earned half-day C-OFF can be recorded against a half-day worked as separate leave credit; it does not change recorded times. Previously completed days retain their saved attendance policy. One-hour and two-hour permissions are separate monthly entitlements and apply only to early departure. Working until 18:00 on a weekday meets the one-hour overtime minimum. Saturday overtime starts at 15:30 and has a one-hour minimum. New records credit overtime in completed hours. On Sundays that are configured as non-working days and on holidays, choose OT or C-OFF when punching in. If you choose OT, the first hour starts at Punch In. C-OFF uses its configured conversion rules.
+See [installation and updates](docs/wiki/Getting-Started.md), [attendance rules and examples](docs/wiki/Attendance-Rules.md), [daily attendance and exports](docs/wiki/Daily-Use-and-Reports.md), or [troubleshooting](docs/wiki/Troubleshooting.md).
 
-## Device acceptance
-On a test phone, verify persistence after force-stop and restart in airplane mode, duplicate-punch prevention, swipe-to-punch and accessible confirmation, permission-denied GPS behavior, reminder delivery across reboot, calendar boundary dates, opening and sharing both report formats, and signed update installation over an earlier release. Verify authentication and delayed multi-device synchronization using two devices and isolated test accounts before relying on cloud backup.
+## Develop and maintain
+
+Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. The checked-in Gradle 8.11.1 wrapper verifies its distribution.
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleDebug
+./gradlew connectedDebugAndroidTest
+```
+
+On Windows PowerShell, run the same tasks with `.\gradlew.bat`. Device tests require an emulator or connected test device. The debug APK is `app/build/outputs/apk/debug/app-debug.apk`; GitHub Actions also uploads the **ON-TIME-debug** artifact. Debug and production builds use different signing identities.
+
+See the [development guide](docs/wiki/Development.md), [cloud setup](docs/cloud.md), [release guide](docs/wiki/Release-Guide.md), [contributing guide](CONTRIBUTING.md), and [security guide](SECURITY.md). Published behavior depends on the version installed. A merge into `main` does not by itself make the change available to users.

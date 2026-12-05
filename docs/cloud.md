@@ -18,7 +18,7 @@ For general public sign-ups, configure [production SMTP in Supabase](https://sup
 
 ## Device checks
 
-On two clean installs, sign in with the same disposable account. Record and sync a punch on one device, then confirm it appears on the second. Repeat with both devices offline and with different punch times for the same date. Reconnect them, confirm the conflicting proposal remains available, then resolve from Profile → Cloud Sync. Confirm that a fourth correction in one calendar month is rejected by the server even if it was entered offline on the other device.
+On two clean installs, sign in with the same disposable account. Record and sync a punch on one device, then confirm it appears on the second. Repeat with both devices offline and with different punch times for the same date. Reconnect them, confirm the conflicting proposal remains available, then resolve from Profile → Cloud Sync. Confirm that a sixth correction in one calendar month is rejected by the server even if it was entered offline on the other device.
 
 With another disposable GitHub account, confirm that the first account's punches never appear. Test cloud deletion on a disposable account only. Cloud deletion removes the remote account and its records. The app retains local records on the device.
 
