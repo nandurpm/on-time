@@ -43,7 +43,14 @@ import kotlinx.coroutines.*
 fun ReportsScreen(store: Store) {
     val data by remember(store) { ledger(store) }.collectAsState(initial=null)
     val source=data
-    if(source==null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
+    if(source==null) {
+        Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            BrandHeader()
+            ScreenHeading("Reports", "Loading your attendance…")
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        return
+    }
     val today=LocalDate.now(source.zone)
     var monthKey by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
     val month=YearMonth.parse(monthKey)
@@ -66,7 +73,7 @@ fun ReportsScreen(store: Store) {
     val chartLine = Line
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         BrandHeader()
-        ScreenHeading("Analytics", "Your attendance performance")
+        ScreenHeading("Reports", "Your attendance performance")
         TwoChoices("Monthly", "Yearly", !yearView) { yearView = !it }
         PeriodControl(report.label,
             previous = { monthKey = (if (yearView) month.minusYears(1) else month.minusMonths(1)).toString() },
@@ -118,11 +125,11 @@ fun ReportsScreen(store: Store) {
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val metrics = listOf(
                 Triple("Late days", report.late.toString(), Orange),
-                Triple("Half days", report.half.toString(), Purple),
                 Triple("Working hours", duration(report.worked), Blue),
                 Triple("Overtime", duration(report.overtime), Blue),
-                Triple("CL remaining", report.clRemaining.toString().removeSuffix(".0"), Green),
-                Triple("C-OFF remaining", report.coffRemaining?.toString()?.removeSuffix(".0") ?: "Review", Purple),
+                Triple("CL remaining", report.clRemaining.toString().removeSuffix(".0") + " days", Green),
+                Triple("C-OFF remaining", report.coffRemaining?.toString()?.removeSuffix(".0")?.plus(" days") ?: "Review", Purple),
+                Triple("Loss of pay", report.leaveDays("LOP").toString().removeSuffix(".0") + " days", Rose),
             )
             metrics.forEach { (label, value, tint) ->
                 MetricTile(label, value, tint, Modifier.fillMaxWidth(0.48f))
@@ -182,31 +189,30 @@ fun ReportsScreen(store: Store) {
                 }
             }
         }
-        var balances by rememberSaveable { mutableStateOf(false) }
-        SettingsSection("Leave balances", "Casual leave, compensatory off and loss of pay", "card", Green,
-            expanded = balances, onToggle = { balances = !balances }) {
-            Detail("CL remaining", "${report.clRemaining} days")
-            Detail("C-OFF remaining", report.coffRemaining?.let { "$it days" } ?: "Review leave records")
-            Detail("Loss of pay", "${report.leaveDays("LOP")} days")
-        }
-        Text("Export report",style=MaterialTheme.typography.titleLarge)
-        for(format in Format.values()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({
-                    if(format==Format.PDF) pdf.launch(format.name(report)) else excel.launch(format.name(report))
-                },enabled=!busy) { Text(if (format == Format.PDF) "Export PDF" else "Export Excel") }
-                TextButton({
-                    scope.launch {
-                        busy=true
-                        try { share(ctx,report,format); message="" }
-                        catch(e: CancellationException) { throw e }
-                        catch(e: Exception) { message="Sharing failed. ${e.localizedMessage.orEmpty()}" }
-                        finally { busy=false }
-                    }
-                },enabled=!busy) { Text("Share ${format.ext.uppercase()}") }
+        Section("Export report") {
+            for(format in Format.values()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({
+                        if(format==Format.PDF) pdf.launch(format.name(report)) else excel.launch(format.name(report))
+                    },enabled=!busy) { Text(if (format == Format.PDF) "Export PDF" else "Export Excel") }
+                    TextButton({
+                        scope.launch {
+                            busy=true
+                            try { share(ctx,report,format); message="" }
+                            catch(e: CancellationException) { throw e }
+                            catch(e: Exception) { message="Sharing failed. ${e.localizedMessage.orEmpty()}" }
+                            finally { busy=false }
+                        }
+                    },enabled=!busy) { Text("Share ${format.ext.uppercase()}") }
+                }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (message.isNotEmpty()) {
+                val failed = message.startsWith("Export failed") || message.startsWith("Sharing failed")
+                Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (failed) MaterialTheme.colorScheme.error else Muted)
             }
         }
-        if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val trends=remember(source,month,yearView,today) {
             val last=if(yearView) YearMonth.of(month.year,12) else month
             (if(yearView) 11 downTo 0 else 5 downTo 0).map { offset ->

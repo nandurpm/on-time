@@ -287,6 +287,20 @@ internal fun TwoChoices(first: String, second: String, firstSelected: Boolean, c
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChoiceRow(options: List<String>, selected: String, choose: (String) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected == option,
+                { choose(option) },
+                SegmentedButtonDefaults.itemShape(index, options.size),
+            ) { Text(option, maxLines = 1) }
+        }
+    }
+}
+
 @Composable
 internal fun MetricTile(
     label: String,

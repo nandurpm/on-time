@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -81,14 +82,18 @@ object Reminders {
         }
     }
 
-    internal suspend fun deliver(context: Context, intent: Intent) = lock.withLock {
+    internal suspend fun deliver(
+        context: Context,
+        intent: Intent,
+        store: Store = Store.get(context),
+        clock: Clock = Clock.systemUTC(),
+    ) = lock.withLock {
         val kind = Reminder.values().find { it.name == intent.getStringExtra("kind") } ?: return@withLock
         val prefs = DevicePrefs(context).prefs
         if (!prefs.getBoolean("enabled_$kind", kind.defaultEnabled)) return@withLock
-        val store = Store.get(context)
         val settings = store.settings.first()
         val zone = ZoneId.of(settings["timezone"] ?: "Asia/Kolkata")
-        val now = ZonedDateTime.now(zone)
+        val now = clock.instant().atZone(zone)
         val date = now.toLocalDate()
         val today = date.toString()
         if (today != intent.getStringExtra("date") || prefs.getString("delivered_$kind", null) == today) return@withLock

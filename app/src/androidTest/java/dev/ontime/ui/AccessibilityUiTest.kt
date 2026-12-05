@@ -1,6 +1,11 @@
 package dev.ontime.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
@@ -10,10 +15,16 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +77,44 @@ class AccessibilityUiTest {
         composeRule.runOnIdle { assertEquals(0, punchCount.intValue) }
         composeRule.onNodeWithText("Confirm").performClick()
         composeRule.runOnIdle { assertEquals(1, punchCount.intValue) }
+    }
+
+    @Test fun punchInSwipeTracksTheDragAndChangesToPunchOutAfterRelease() {
+        val punchCount = mutableIntStateOf(0)
+        composeRule.setContent {
+            OnTimeTheme {
+                val density = LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 2f)) {
+                    Column(Modifier.width(288.dp)) {
+                        SwipePunchAction(
+                            label = if (punchCount.intValue == 0) "Punch In" else "Punch Out",
+                            kind = if (punchCount.intValue == 0) PunchSwipeKind.IN else PunchSwipeKind.OUT,
+                            enabled = true,
+                            onAccessiblePunch = {},
+                            onPunch = { punchCount.intValue++ },
+                        )
+                    }
+                }
+            }
+        }
+
+        val track = composeRule.onNodeWithTag("punch-swipe-track", useUnmergedTree = true)
+        val handle = composeRule.onNodeWithTag("punch-swipe-handle", useUnmergedTree = true)
+        val restingX = handle.fetchSemanticsNode().boundsInRoot.left
+        track.performTouchInput {
+            down(Offset(width * .12f, height * .5f))
+            moveTo(Offset(width * .34f, height * .5f))
+        }
+        assertTrue(handle.fetchSemanticsNode().boundsInRoot.left > restingX)
+        composeRule.runOnIdle { assertEquals(0, punchCount.intValue) }
+        track.performTouchInput { up() }
+        composeRule.waitForIdle()
+        assertEquals(restingX, handle.fetchSemanticsNode().boundsInRoot.left, 1f)
+        composeRule.runOnIdle { assertEquals(0, punchCount.intValue) }
+
+        track.performTouchInput { swipe(Offset(width * .12f, height * .5f), Offset(width * .9f, height * .5f)) }
+        composeRule.runOnIdle { assertEquals(1, punchCount.intValue) }
+        composeRule.onNodeWithText("Punch Out with confirmation").assertExists()
     }
 
     @Test fun cancellingPunchConfirmationDoesNotInvokePunchCallback() {

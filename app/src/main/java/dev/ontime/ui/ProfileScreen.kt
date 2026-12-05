@@ -19,7 +19,12 @@ import dev.ontime.cloud.Cloud
 import dev.ontime.data.*
 import dev.ontime.device.DeviceSettings
 import dev.ontime.device.Reminders
+import dev.ontime.domain.secondShiftFullDayTarget
+import dev.ontime.domain.SHIFT_CHOICE_AFTER
+import dev.ontime.domain.punchInCutoff
 import java.time.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -202,8 +207,16 @@ fun ProfileScreen(
                                         }
                                     }
                                 }
-                                Text("After 10:30 AM and before 12:30 PM, choose Half Day or Second Shift. Second Shift needs 8 hours 15 minutes of work for a full day.",
-                                    style = MaterialTheme.typography.bodySmall)
+                                val clock = clockFormatFor(activity)
+                                val shiftCutoff = punchInCutoff(
+                                    runCatching { LocalTime.parse(settings["latestStart"] ?: "12:30") }
+                                        .getOrDefault(LocalTime.of(12, 30)),
+                                )
+                                val firstSlotEnd = LocalTime.of(11, 30)
+                                val firstTarget = secondShiftFullDayTarget(firstSlotEnd).format(clock)
+                                val secondTarget = secondShiftFullDayTarget(firstSlotEnd.plusMinutes(1)).format(clock)
+                                Text("Punch In after ${SHIFT_CHOICE_AFTER.format(clock)} and up to ${shiftCutoff.format(clock)} asks you to choose Half Day or Second Shift. Second Shift earns a full day at $firstTarget for arrivals through ${firstSlotEnd.format(clock)} and at $secondTarget for later arrivals.",
+                                    style = MaterialTheme.typography.bodySmall, color = Muted)
                                 Toggle(
                                     "Include paid leave in attendance percentage",
                                     settings["includePaidLeave"] == "true",
@@ -257,6 +270,8 @@ fun ProfileScreen(
                                             }
                                             Switch(
                                                 h.enabled,
+                                                modifier = Modifier.align(androidx.compose.ui.Alignment.CenterVertically)
+                                                    .semantics { contentDescription = "${h.name} enabled" },
                                                 onCheckedChange = { value ->
                                                     run("") {
                                                         store.setHoliday(
@@ -273,11 +288,8 @@ fun ProfileScreen(
                                     }
                             }
                             "Appearance" -> {
-                                listOf("System", "Light", "Dark").forEach { mode ->
-                                    val selected = (settings["appearance"] ?: "System") == mode
-                                    TextButton(onClick = { run("") { store.setting("appearance", mode) } }) {
-                                        Text(if (selected) "$mode · selected" else mode)
-                                    }
+                                ChoiceRow(listOf("System", "Light", "Dark"), settings["appearance"] ?: "System") { mode ->
+                                    run("") { store.setting("appearance", mode) }
                                 }
                                 if (android.os.Build.VERSION.SDK_INT >= 31) {
                                     Toggle("Match wallpaper colors", settings["dynamicColors"] == "true") {
@@ -320,7 +332,7 @@ fun ProfileScreen(
                                             ?.takeIf { it > 0 }
                                             ?.let { stamp ->
                                                 Text(
-                                                    "Cloud Punch In · ${Instant.ofEpochMilli(stamp)}"
+                                                    "Cloud Punch In · ${localStamp(stamp, settings)}"
                                                 )
                                             }
                                     }
@@ -339,7 +351,7 @@ fun ProfileScreen(
                                     Text("Archived local edits")
                                     archived.forEach {
                                         Text(
-                                            "${it.stream} · ${Instant.ofEpochMilli(it.archivedAt)}"
+                                            "${it.stream} · ${localStamp(it.archivedAt, settings)}"
                                         )
                                         it.issue?.let { issue -> Text(issue, style = MaterialTheme.typography.bodySmall) }
                                     }
@@ -724,4 +736,10 @@ private fun BackupPassphraseDialog(title: String, creating: Boolean, close: () -
         },
         dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
     )
+}
+
+private fun localStamp(epoch: Long, settings: Map<String, String>): String {
+    val zone = runCatching { ZoneId.of(settings["timezone"] ?: "Asia/Kolkata") }.getOrDefault(ZoneId.of("Asia/Kolkata"))
+    return java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.getDefault())
+        .format(Instant.ofEpochMilli(epoch).atZone(zone))
 }

@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ontime.data.*
@@ -210,7 +211,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 BrandHeader()
-                ScreenHeading("Attendance", if (entryDetails) "Entry details" else "Track your working days")
+                ScreenHeading("History", if (entryDetails) "Entry details" else "Track your working days")
                 val monthRows = dates.mapNotNull { byDate[it.toString()] }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricTile("Present", monthRows.count { it.status == "FULL_DAY" }.toString(), Green, Modifier.weight(1f))
@@ -376,7 +377,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         Detail("Permission unavailable", "${unapplied / 60}h requested")
                     }
                     if (it.permissionMinutes > 0) {
-                        Detail("Early-departure permission", "${it.permissionMinutes / 60} hour")
+                        Detail("Early-departure permission", if (it.permissionMinutes == 60) "1 hour" else "${it.permissionMinutes / 60} hours")
                     }
                     if (halfDayWorked && recordedLeave.any { leave -> leave.type == "C-OFF" && leave.halfDays == 1 }) {
                         Text("Half-day worked + half-day C-OFF", color = Muted,
@@ -404,7 +405,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     }
                 holidayMap[selected]?.let { Text(it.greeting, color = Muted) }
                 recordedLeave.forEach { entry ->
-                    Detail(entry.type, "${entry.halfDays / 2.0} days")
+                    Detail(entry.type, dayCount(entry.halfDays / 2.0))
                     if (rec?.hasLeaveConflict(entry) == true) {
                         Text("Leave overlaps attendance. Review the punches or cancel the leave entry.", color = Orange)
                     }
@@ -463,7 +464,16 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     }
             }
         }
-        if (entries.isEmpty()) item { Text("No matching entries this month.", color = Muted) }
+        if (entries.isEmpty()) item {
+            Section("") {
+                Text(
+                    if (filter == "All") "No attendance entries this month."
+                    else "No \"$filter\" entries this month.",
+                    color = Muted,
+                )
+                if (filter != "All") OutlinedButton(onClick = { filter = "All" }) { Text("Show all entries") }
+            }
+        }
         items(entries, key = { it.toString() }) { date ->
             Surface(
                 onClick = { selected = date.toString(); entryDetails = true },
@@ -488,8 +498,11 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                             Text(
                                 when {
                                     record?.outAt != null -> duration(record.workedMinutes)
+                                    record?.inAt != null && date < today -> "No Punch Out"
                                     record?.inAt != null -> "In progress"
-                                    else -> "Scheduled"
+                                    date > today -> "Upcoming"
+                                    date == today -> "Today"
+                                    else -> "No punches"
                                 }, color = Muted, style = MaterialTheme.typography.labelMedium,
                             )
                         }
@@ -507,7 +520,11 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             }
         }
         if (upcoming.isNotEmpty()) {
-            item { PageTitle("Upcoming holidays and weekly offs") }
+            item {
+                Text("Upcoming holidays and weekly offs", modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium, color = Ink,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            }
             items(upcoming.asReversed(), key = { it.toString() }) { date ->
                 Surface(onClick = { selected = date.toString(); entryDetails = true },
                     shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -522,6 +539,15 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     if (dialog == "correct") {
         val recordZone = recordedZone
         val context = LocalContext.current
+        val saturday = chosen.dayOfWeek == DayOfWeek.SATURDAY
+        val defaults = dev.ontime.domain.AttendancePolicy()
+        val savedRules = rec?.let { JSONObject(it.rules) }
+        fun shiftTime(key: String, default: LocalTime): LocalTime {
+            val value = if (savedRules != null) savedRules.optString(key, default.toString()) else settings[key]
+            return value?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: default
+        }
+        val arrivalDefault = shiftTime(if (saturday) "saturdayStart" else "weekdayStart", defaults.start)
+        val departureDefault = shiftEnd ?: shiftTime(if (saturday) "saturdayEnd" else "weekdayEnd", defaults.end(chosen))
         var arrival by remember(selected) { mutableStateOf(rec?.inAt) }
         var end by remember(selected) { mutableStateOf(rec?.outAt) }
         val offDay = !workdayForLeave
@@ -576,10 +602,10 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("$quotaLabel in $quotaMonthName (India time)", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = { chooseTime(arrival, LocalTime.of(8, 15)) { arrival = it } }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { chooseTime(arrival, arrivalDefault) { arrival = it } }, modifier = Modifier.fillMaxWidth()) {
                         Text("Punch In: ${arrival?.let { displayTime(it, recordZone) } ?: "Choose time"}")
                     }
-                    OutlinedButton(onClick = { chooseTime(end, LocalTime.of(17, 0), if (nextDay) chosen.plusDays(1) else chosen) { end = it } }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { chooseTime(end, departureDefault, if (nextDay) chosen.plusDays(1) else chosen) { end = it } }, modifier = Modifier.fillMaxWidth()) {
                         Text("Punch Out: ${end?.let { displayTime(it, recordZone) } ?: "Choose time (optional)"}")
                     }
                     Toggle("Punch Out is the next day", nextDay) { nextDay = it; end = null }
@@ -638,8 +664,10 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             text = {
                 Column {
                     if (!onlyCompOff) {
-                        listOf("CL", "C-OFF", "LOP").forEach {
-                            FilterChip(type == it, { type = it }, label = { Text(it) })
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("CL", "C-OFF", "LOP").forEach {
+                                FilterChip(type == it, { type = it }, label = { Text(it) })
+                            }
                         }
                     }
                     if (halfRequired) {
@@ -668,4 +696,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } },
         )
     }
+}
+
+private fun dayCount(days: Double): String {
+    val text = if (days % 1.0 == 0.0) days.toInt().toString() else days.toString()
+    return if (days == 1.0) "$text day" else "$text days"
 }

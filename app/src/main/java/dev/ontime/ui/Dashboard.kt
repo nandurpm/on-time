@@ -6,13 +6,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,8 +21,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -55,12 +49,6 @@ internal fun clockFormatFor(context: android.content.Context): DateTimeFormatter
 internal fun formatPunchTime(epoch: Long?, zone: ZoneId, clockFormat: DateTimeFormatter): String =
     epoch?.let { Instant.ofEpochMilli(it).atZone(zone).format(clockFormat) } ?: "—"
 
-private data class HomeAnnouncement(
-    val title: String,
-    val message: String,
-    val color: androidx.compose.ui.graphics.Color,
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Dashboard(
@@ -76,7 +64,9 @@ fun Dashboard(
     val clockFormat = clockFormatFor(activity)
     fun displayTime(epoch: Long?, workZone: ZoneId) = formatPunchTime(epoch, workZone, clockFormat)
     val profile by store.profile.collectAsState(initial = Profile())
-    val days by store.days.collectAsState(initial = emptyList())
+    val loadedDays by store.days.collectAsState<List<Day>, List<Day>?>(initial = null)
+    val daysLoaded = loadedDays != null
+    val days = loadedDays.orEmpty()
     val leaves by store.leave.collectAsState(initial = emptyList())
     val holidays by store.holidays.collectAsState(initial = emptyList())
     val now by
@@ -134,27 +124,8 @@ fun Dashboard(
     var accessiblePunch by remember(today) { mutableStateOf<Boolean?>(null) }
     val workMinutes = if (complete) day!!.workedMinutes
         else day?.inAt?.let { ((now.toInstant().toEpochMilli() - it) / 60000).toInt().coerceAtLeast(0) } ?: 0
-    val announcement = when {
-        recordedIn && !complete -> HomeAnnouncement(
-            title = "Punch-out reminder",
-            message = "Remember to punch out before leaving.",
-            color = Orange,
-        )
-        holiday != null -> HomeAnnouncement(
-            title = "Holiday",
-            message = holiday.name,
-            color = Green,
-        )
-        punchInBlockedReason != null && !recordedIn -> HomeAnnouncement(
-            title = "Punch-in unavailable",
-            message = punchInBlockedReason,
-            color = Orange,
-        )
-        else -> null
-    }
-
     fun punch(isIn: Boolean, shift: PunchShift = PunchShift.REGULAR, prior: Day? = null) {
-        if (busy || verifying || (if (isIn) recordedIn else prior == null && (!recordedIn || complete))) return
+        if (!daysLoaded || busy || verifying || (if (isIn) recordedIn else prior == null && (!recordedIn || complete))) return
         if (isIn && punchInBlockedReason != null) return
         if (isIn && !off && shift == PunchShift.REGULAR && requiresShiftChoice(ZonedDateTime.now(zone).toLocalTime(), middayCutoff)) {
             askShift = true
@@ -215,6 +186,26 @@ fun Dashboard(
             }
         }
         DashboardClock(zone, today, clockFormat, profile)
+        val priorOpen = days.filter { it.date < today.toString() && it.inAt != null && it.outAt == null }
+            .maxByOrNull { it.date }
+        priorOpen?.let { entry ->
+            Section("Missing Punch Out") {
+                val arrival = entry.inAt ?: 0L
+                val canPunchOut = now.toInstant().toEpochMilli() - arrival < Duration.ofHours(24).toMillis()
+                Text(
+                    if (canPunchOut) "You did not punch out on ${entry.date}. Punch out now or review it in History."
+                    else "You did not punch out on ${entry.date}. Use History to correct it.",
+                    color = Orange,
+                )
+                if (canPunchOut) {
+                    SwipePunchAction("Punch Out for ${entry.date}", PunchSwipeKind.OUT, !busy && !verifying,
+                        onAccessiblePunch = { openHistory(entry.date) }) { punch(false, prior = entry) }
+                }
+                OutlinedButton(onClick = { openHistory(entry.date) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Review in History")
+                }
+            }
+        }
         Section("") {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -239,25 +230,23 @@ fun Dashboard(
                 savedShift == PunchShift.HALF_DAY.name -> "Half Day selected"
                 else -> "Shift · ${LocalTime.parse(start).format(clockFormat)} – ${LocalTime.parse(end).format(clockFormat)}"
             }, color = Muted)
-            if (recordedIn) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val sideBySide = maxWidth >= 255.dp && LocalDensity.current.fontScale < 1.35f
-                    val punches: @Composable (Modifier) -> Unit = { cell ->
-                        PunchMetric("Punch In", displayTime(day?.inAt, zone), Green, cell)
-                        if (complete) PunchMetric("Punch Out", displayTime(day?.outAt, zone), PunchOutRed, cell)
-                        PunchMetric("Working time", duration(workMinutes), Blue, cell)
-                    }
-                    if (sideBySide && !complete) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { punches(Modifier.weight(1f)) }
-                    } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { punches(Modifier.fillMaxWidth()) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val sideBySide = maxWidth >= 245.dp && LocalDensity.current.fontScale < 1.35f
+                val punches: @Composable (Modifier) -> Unit = { cell ->
+                    PunchMetric("Punch In", displayTime(day?.inAt, zone), Green, cell)
+                    PunchMetric("Punch Out", displayTime(day?.outAt, zone), PunchOutRed, cell)
                 }
+                if (sideBySide) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { punches(Modifier.weight(1f)) }
+                } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { punches(Modifier.fillMaxWidth()) }
             }
+            if (recordedIn) Detail(if (complete) "Worked" else "Working so far", duration(workMinutes))
             if (!complete) {
                 val isPunchIn = !recordedIn
                 val punchLabel = if (isPunchIn) "Punch In" else "Punch Out"
                 val waitingForChoice = off && extra !in listOf("OT", "C-OFF")
                 val blockedReason = punchInBlockedReason.takeIf { isPunchIn }
-                val enabled = !busy && !verifying && !waitingForChoice && blockedReason == null
+                val enabled = daysLoaded && !busy && !verifying && !waitingForChoice && blockedReason == null
                 val selectedPermission = permission.takeIf { it in available } ?: 0
                 val adjustedTarget = target?.minusSeconds(selectedPermission * 60L)
 
@@ -290,6 +279,7 @@ fun Dashboard(
                 }
 
                 val summary = when {
+                    !daysLoaded -> "Loading today’s attendance…"
                     verifying -> "Waiting for punch verification…"
                     busy -> "Saving the punch…"
                     blockedReason != null -> blockedReason
@@ -333,19 +323,6 @@ fun Dashboard(
                 }
             }
         }
-        val priorOpen = days.filter { it.date < today.toString() && it.inAt != null && it.outAt == null }
-            .maxByOrNull { it.date }
-        priorOpen?.let { entry ->
-            Section("Missing Punch Out") {
-                Text(entry.date, color = Muted)
-                val arrival = entry.inAt ?: 0L
-                if (now.toInstant().toEpochMilli() - arrival < Duration.ofHours(24).toMillis()) {
-                    SwipePunchAction("Punch Out for ${entry.date}", PunchSwipeKind.OUT, !busy && !verifying,
-                        onAccessiblePunch = { openHistory(entry.date) }) { punch(false, prior = entry) }
-                }
-                TextButton(onClick = { openHistory(entry.date) }) { Text("Review in History") }
-            }
-        }
         ReminderHealthNotice()
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("This month", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -353,12 +330,6 @@ fun Dashboard(
                 style = MaterialTheme.typography.labelLarge, color = Blue)
         }
         HomeMonthlyCards(today, monthly, days, leaves, settings, clockFormat, recordedIn && !complete)
-        announcement?.let { HomeAnnouncementCard(it) }
-        HomeQuickActions(
-            today = today,
-            openHistory = openHistory,
-            openProfile = openProfile,
-        )
     }
 }
 
@@ -463,126 +434,6 @@ internal fun PunchConfirmationDialog(isPunchIn: Boolean, onDismiss: () -> Unit, 
 }
 
 @Composable
-private fun HomeAnnouncementCard(announcement: HomeAnnouncement) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = announcement.color.copy(alpha = 0.10f),
-        ),
-        border = BorderStroke(1.dp, announcement.color.copy(alpha = 0.25f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .size(10.dp)
-                    .background(announcement.color, RoundedCornerShape(50)),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    announcement.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    announcement.message,
-                    color = Muted,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeQuickActions(
-    today: LocalDate,
-    openHistory: (String) -> Unit,
-    openProfile: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            "Quick actions",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            HomeQuickAction(
-                label = "History",
-                icon = Icons.Outlined.DateRange,
-                tint = Blue,
-                onClick = { openHistory(today.toString()) },
-                modifier = Modifier.weight(1f),
-                contentDescription = "Open today's attendance history",
-            )
-            HomeQuickAction(
-                label = "Profile",
-                icon = Icons.Outlined.Person,
-                tint = Purple,
-                onClick = openProfile,
-                modifier = Modifier.weight(1f),
-                contentDescription = "Open profile",
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeQuickAction(
-    label: String,
-    icon: ImageVector,
-    tint: Color,
-    onClick: () -> Unit,
-    contentDescription: String,
-    modifier: Modifier = Modifier,
-) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 92.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        border = BorderStroke(
-            1.dp,
-            tint.copy(alpha = 0.22f),
-        ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .background(tint.copy(alpha = 0.13f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.height(7.dp))
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
 private fun DashboardClock(zone: ZoneId, date: LocalDate, format: DateTimeFormatter, profile: Profile) {
     val now by produceState(ZonedDateTime.now(zone), zone) {
         while (true) {
@@ -595,8 +446,6 @@ private fun DashboardClock(zone: ZoneId, date: LocalDate, format: DateTimeFormat
             StatusPill(deviceGreeting(now.toInstant()), Blue)
             if (profile.name.isNotBlank()) Text(profile.name,
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            val job = listOf(profile.company, profile.designation).filter(String::isNotBlank)
-            if (job.isNotEmpty()) Text(job.joinToString(" · "), color = Muted)
         }
     }
     val clockBlock: @Composable (Modifier) -> Unit = { modifier ->
@@ -604,7 +453,6 @@ private fun DashboardClock(zone: ZoneId, date: LocalDate, format: DateTimeFormat
             Text(now.format(format), style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.ExtraBold, color = Blue)
             Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault())), color = Muted)
-            StatusPill("Live time", Green)
         }
     }
     Section("") {
