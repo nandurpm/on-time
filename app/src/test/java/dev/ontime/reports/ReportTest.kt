@@ -23,9 +23,37 @@ class ReportTest {
         val r=report(false)
         assertEquals(3,r.scheduled.size)
         assertEquals(50.0,r.percentage!!,0.001)
+        assertEquals(1.5, r.creditedDays, 0.001)
+        assertEquals(2.0, report(true).creditedDays, 0.001)
         assertEquals(14.5,r.clRemaining,0.001)
         assertEquals(2.0/3*100,report(true).percentage!!,0.001)
     }
+    @Test fun trendLeavesAGapWithoutAFinalizedScheduledRecord() {
+        val monthStart = start.withDayOfMonth(1)
+        fun trend(days: List<Day> = emptyList(), leave: List<Leave> = emptyList()): PeriodReport {
+            val ledger = Ledger(days, Profile(), emptyList(), leave, emptyList(), emptyMap())
+            return PeriodReport(ledger, monthStart, monthStart.plusMonths(1).minusDays(1), start.plusDays(3))
+        }
+
+        val missing = trend()
+        assertNull(missing.trendPercentage)
+        assertFalse(missing.hasRecords)
+
+        val open = Day(start.toString(), inAt = 1L, status = "OPEN")
+        val unfinished = trend(days = listOf(open))
+        assertNull(unfinished.trendPercentage)
+        assertTrue(unfinished.hasRecords)
+
+        val absent = open.copy(outAt = 2L, status = "ABSENT")
+        assertEquals(0.0, trend(days = listOf(absent)).trendPercentage!!, 0.001)
+        assertEquals(0.0, trend(leave = listOf(Leave(start.toString(), "LOP", 2))).trendPercentage!!, 0.001)
+
+        val present = open.copy(outAt = 2L, status = "FULL_DAY")
+        val earned = trend(days = listOf(present))
+        assertEquals(1.0, earned.creditedDays, 0.001)
+        assertEquals(25.0, earned.trendPercentage!!, 0.001)
+    }
+
     @Test fun correctedPunchesUseTheSavedWorkTimezone() {
         val row = Day(start.toString(),zone="Asia/Kolkata")
         val initial = java.time.Instant.parse("2026-11-02T02:45:00Z").toEpochMilli()
