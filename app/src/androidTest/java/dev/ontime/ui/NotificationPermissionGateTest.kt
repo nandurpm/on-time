@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,7 +20,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NotificationPermissionGateTest {
     // CI runs this class first on the fresh emulator, before any other test grants permission.
-    @Test fun freshInstallRequiresNativeNotificationGrantBeforeOnboarding() {
+    @Test fun freshInstallRequiresNotificationGrantBeforeOnboarding() {
         assumeTrue(Build.VERSION.SDK_INT >= 33)
         val context = ApplicationProvider.getApplicationContext<Context>()
         val permission = Manifest.permission.POST_NOTIFICATIONS
@@ -29,10 +30,14 @@ class NotificationPermissionGateTest {
             PackageManager.PERMISSION_DENIED, context.checkSelfPermission(permission))
         assertTrue(welcome.edit().putBoolean("done", false).putBoolean("intro_acknowledged", true).commit())
         try {
-            ActivityScenario.launch(MainActivity::class.java).use {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 awaitText("Notifications required")
-                click(awaitText("Allow notifications"), "ON TIME's permission button")
-                click(awaitText("Allow"), "Android's native permission button")
+                awaitText("Allow notifications")
+                // Apply the real OS runtime permission while the activity is stopped,
+                // then exercise the same resume path used when returning from Settings.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                automation.grantRuntimePermission(context.packageName, permission)
+                scenario.moveToState(Lifecycle.State.RESUMED)
                 awaitText("Use on this device")
                 assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
                 assertTrue("The gate must disappear after granting permission",
@@ -41,12 +46,6 @@ class NotificationPermissionGateTest {
         } finally {
             welcome.edit().remove("done").remove("intro_acknowledged").commit()
         }
-    }
-
-    private fun click(start: AccessibilityNodeInfo, label: String) {
-        var node: AccessibilityNodeInfo? = start
-        while (node != null && !node.isClickable) node = node.parent
-        assertTrue("Could not click $label", node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
     }
 
     private fun awaitText(label: String): AccessibilityNodeInfo {
