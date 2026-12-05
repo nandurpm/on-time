@@ -1,9 +1,5 @@
 package dev.ontime.reports
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
@@ -23,7 +19,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -32,13 +27,11 @@ import dev.ontime.data.Store
 import dev.ontime.ui.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
-import java.io.IOException
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlinx.coroutines.*
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -60,26 +53,6 @@ fun ReportsScreen(store: Store) {
     val start=if(yearView) month.atDay(1).withDayOfYear(1) else month.atDay(1)
     val end=if(yearView) LocalDate.of(month.year,12,31) else month.atEndOfMonth()
     val report=remember(source,start,end,today) { PeriodReport(source,start,end,today) }
-    val ctx=LocalContext.current
-    val scope=rememberCoroutineScope()
-    var message by rememberSaveable { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var savedPdf by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
-    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Format.PDF.mime)) { uri ->
-        if (uri != null) scope.launch {
-            busy = true
-            savedPdf = null
-            try {
-                message = saveReport(ctx, uri, report, Format.PDF)
-                if (!message.startsWith("Export failed")) savedPdf = uri
-            } finally {
-                busy = false
-            }
-        }
-    }
-    val excel = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Format.EXCEL.mime)) { uri ->
-        if(uri!=null) scope.launch { busy=true; message=saveReport(ctx,uri,report,Format.EXCEL); busy=false }
-    }
     val chartBlue = Blue
     val chartGreen = Green
     val chartLine = Line
@@ -147,6 +120,7 @@ fun ReportsScreen(store: Store) {
                 MetricTile(label, value, tint, Modifier.fillMaxWidth(0.48f))
             }
         }
+        ReportExportPanel(report)
         val worked = remember(report) { report.elapsed.filter { it.day?.inAt != null } }
         if (yearView) {
             val grouped = remember(worked) { worked.groupBy { YearMonth.from(it.date) } }
@@ -199,42 +173,6 @@ fun ReportsScreen(store: Store) {
                     Text("Open or missing punches are not counted as completed hours.", color = Muted,
                         style = MaterialTheme.typography.bodySmall)
                 }
-            }
-        }
-        Section("Export report") {
-            for(format in Format.values()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({
-                        if(format==Format.PDF) pdf.launch(format.name(report)) else excel.launch(format.name(report))
-                    },enabled=!busy) { Text(if (format == Format.PDF) "Export PDF" else "Export Excel") }
-                    TextButton({
-                        scope.launch {
-                            busy=true
-                            try { share(ctx,report,format); message="" }
-                            catch(e: CancellationException) { throw e }
-                            catch(e: Exception) { message="Sharing failed. ${e.localizedMessage.orEmpty()}" }
-                            finally { busy=false }
-                        }
-                    },enabled=!busy) { Text("Share ${format.ext.uppercase()}") }
-                }
-            }
-            savedPdf?.let { uri ->
-                OutlinedButton(onClick = {
-                    try {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, Format.PDF.mime)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                    } catch (_: ActivityNotFoundException) {
-                        message = "PDF saved. Open it from Files or install a PDF viewer."
-                    } catch (_: SecurityException) {
-                        message = "PDF saved. Open it from the folder you selected."
-                    }
-                }, enabled = !busy) { Text("View PDF") }
-            }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (message.isNotEmpty()) {
-                val failed = message.startsWith("Export failed") || message.startsWith("Sharing failed")
-                Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = if (failed) MaterialTheme.colorScheme.error else Muted)
             }
         }
         val trends=remember(source,month,yearView,today) {
@@ -386,12 +324,3 @@ private fun ChartCard(title: String, bars: List<Pair<String, Double>>) {
         }
     }
 }
-
-private suspend fun saveReport(context:android.content.Context,uri:android.net.Uri,report:PeriodReport,format:Format):String =
-    withContext(Dispatchers.IO) {
-        try {
-            (context.contentResolver.openOutputStream(uri,"wt") ?: throw IOException("No writable file selected")).use { format.write(report,it) }
-            "Saved ${format.ext.uppercase()} report."
-        } catch(e:CancellationException) { throw e }
-        catch(e:Exception) { "Export failed. ${e.localizedMessage.orEmpty()}" }
-    }

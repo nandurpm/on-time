@@ -36,14 +36,43 @@ internal fun ledger(store: Store): Flow<Ledger> = combine(
     store.leave, store.corrections, store.settings
 ) { r, l, c, s -> Ledger(r.days, r.profile, r.holidays, l, c, s) }
 
+private val exportDateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+internal const val REPORT_SUMMARY = "Summary"
+internal const val REPORT_DAILY = "Daily Attendance"
+internal const val REPORT_LEAVE = "Leave & Permissions"
+internal const val REPORT_EXTRA = "Overtime & C-OFF"
+internal const val REPORT_CORRECTIONS = "Corrections History"
+
+internal fun exportDuration(minutes: Int): String = "${minutes / 60} h ${minutes % 60} min"
+
+private fun leaveLabel(kind: String): String = when (kind) {
+    "CL" -> "Casual leave"
+    "C-OFF" -> "Compensatory off"
+    "LOP" -> "Loss of pay"
+    else -> kind
+}
+
 internal data class DailyLine(val date: LocalDate, val scheduled: Boolean, val holiday: Holiday?, val day: Day?, val leave: Leave?, val rules: Map<String,String>) {
     val leaveConflict get() = day?.let { record -> leave?.let(record::hasLeaveConflict) } == true
     val units get() = when(day?.status) { "FULL_DAY" -> 1.0; "HALF_DAY" -> 0.5; else -> 0.0 }
     fun status(today: LocalDate): String {
-        val parts = listOfNotNull(holiday?.name ?: if (!scheduled) "Weekly off" else null,
-            day?.let { if(it.status=="OPEN" && date < today) "Missing punch out" else it.status.lowercase().replace('_',' ') }, leave?.let { "${it.type} (${it.halfDays / 2.0} d)" },
+        val punchStatus = when (day?.status) {
+            null -> null
+            "OPEN" -> if (date < today) "Missing punch out" else "In progress"
+            "FULL_DAY" -> "Full day"
+            "HALF_DAY" -> "Half day"
+            "ABSENT" -> "Absent"
+            "EXTRA_WORK" -> "Extra work"
+            "BLOCKED" -> "Blocked"
+            else -> day.status.lowercase(Locale.ENGLISH).replace('_', ' ')
+        }
+        val parts = listOfNotNull(
+            holiday?.name ?: if (!scheduled) "Weekly off" else null,
+            punchStatus,
+            leave?.let { "${leaveLabel(it.type)} (${it.halfDays / 2.0} d)" },
             "Leave overlap".takeIf { leaveConflict },
-            "Permission unavailable".takeIf { "unappliedPermissionMinutes" in rules })
+            "Permission unavailable".takeIf { "unappliedPermissionMinutes" in rules },
+        )
         return parts.joinToString(" · ").ifEmpty { if (date < today) "No record" else "Scheduled" }
     }
 }
@@ -85,6 +114,15 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     }
     val hasRecords get() = elapsed.any { it.day != null || it.leave != null }
     val asOf = minOf(end,today)
+    val exportPeriod = "${start.format(exportDateFormat)} to ${end.format(exportDateFormat)}"
+    val exportAsOf = asOf.format(exportDateFormat)
+    val exportStatus = when {
+        !hasRecords -> "No punches or leave recorded"
+        includesUnfinishedToday -> "Provisional while today is unfinished"
+        asOf < end -> "Period in progress"
+        else -> "Period ended"
+    }
+    val missingPunchOuts = elapsed.count { it.date < today && it.day?.inAt != null && it.day.outAt == null }
     val clRemaining = ledger.annualCL - ledger.leave.filter { it.type == "CL" && it.date >= "${start.year}-01-01" && it.date <= asOf.toString() }.sumOf { it.halfDays / 2.0 }
     val coffRemaining = runCatching { compOffRemaining(asOf, ledger.days, ledger.leave) }.getOrNull()
     val audit = ledger.corrections.filter { it.date >= start.toString() && it.date <= end.toString() }
@@ -92,34 +130,72 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
         (if (includePaid) "Eligible CL and C-OFF credit is included, capped at one day per date." else "Paid leave is excluded.") +
         if (includesUnfinishedToday) " Provisional while today is unfinished." else ""
     fun metrics(): List<List<Any>> = listOf(
-        listOf("Leave overlaps to review", leaveConflicts), listOf("Scheduled working days to date",scheduled.size),listOf("Full days present",full),listOf("Half days",half),
-        listOf("Late arrivals",late),listOf("First late allowances used",rows.count { it.day?.allowance == 1 }),
-        listOf("Second late allowances used",rows.count { it.day?.allowance == 2 }),
-        listOf("Holidays",rows.count { it.holiday != null }),listOf("Weekly offs",rows.count { !it.scheduled && it.holiday == null }),
-        listOf("CL used (days)",leaveDays("CL")),listOf("CL remaining (days)",clRemaining),listOf("LOP (days)",leaveDays("LOP")),
-        listOf("C-OFF earned (days)",earned),listOf("C-OFF used (days)",leaveDays("C-OFF")),
-        listOf("C-OFF remaining (days)",coffRemaining ?: "Review leave records"),listOf("Scheduled days in period",rows.count { it.scheduled }),
-        listOf("One-hour permissions used",rows.count { it.day?.permissionMinutes == 60 }),
-        listOf("Two-hour permissions used",rows.count { it.day?.permissionMinutes == 120 }),
-        listOf("Overtime (minutes)",overtime),listOf("Total work (minutes)",worked),
-        listOf("Attendance (%)",percentage?.let { Math.round(it*100)/100.0 } ?: "—")
+        listOf("Attendance (%)", percentage?.let { Math.round(it * 100) / 100.0 } ?: "—"),
+        listOf("Credited attendance days", creditedDays),
+        listOf("Scheduled working days to date", scheduled.size),
+        listOf("Full days present", full),
+        listOf("Half days", half),
+        listOf("Total work (minutes)", worked),
+        listOf("Overtime (minutes)", overtime),
+        listOf("Late arrivals", late),
+        listOf("Missing punch outs to review", missingPunchOuts),
+        listOf("Leave overlaps to review", leaveConflicts),
+        listOf("First late-allowance band used", rows.count { it.day?.allowance == 1 }),
+        listOf("Second late-allowance band used", rows.count { it.day?.allowance == 2 }),
+        listOf("Holidays in period", rows.count { it.holiday != null }),
+        listOf("Weekly offs in period", rows.count { !it.scheduled && it.holiday == null }),
+        listOf("Casual leave used (days)", leaveDays("CL")),
+        listOf("Casual leave remaining (days)", clRemaining),
+        listOf("Loss of pay (days)", leaveDays("LOP")),
+        listOf("Compensatory off earned (days)", earned),
+        listOf("Compensatory off used (days)", leaveDays("C-OFF")),
+        listOf("Compensatory off remaining (days)", coffRemaining ?: "Review leave records"),
+        listOf("Scheduled days in period", rows.count { it.scheduled }),
+        listOf("One-hour permissions used", rows.count { it.day?.permissionMinutes == 60 }),
+        listOf("Two-hour permissions used", rows.count { it.day?.permissionMinutes == 120 }),
     )
-    fun sheets(): LinkedHashMap<String,List<List<Any>>> = linkedMapOf(
-        "Monthly Summary" to (listOf(listOf("Measure","Value"),listOf("Period",label),listOf("Employee",ledger.profile.name),
-            listOf("Employee ID",ledger.profile.employeeId),listOf("Phone",ledger.profile.phone),listOf("Company",ledger.profile.company),
-            ) + listOfNotNull(ledger.profile.designation.trim().takeIf { it.isNotEmpty() }?.let { listOf("Designation", it) }) +
-            listOf(listOf("Timezone",ledger.zone.id),listOf("Calculation",formula)) + metrics()),
-        "Daily Attendance" to (listOf(listOf("Date","Schedule","IN","OUT","Minutes","Status","Late","Allowance")) + rows.map { r ->
-            listOf(r.date.toString(), if(r.scheduled) ledger.schedule(r.date,r.rules) else "", ledger.time(r.day?.inAt,r.day),ledger.time(r.day?.outAt,r.day),
-                r.day?.workedMinutes ?: 0,r.status(today), if(r.day?.late == true) "Yes" else "", r.day?.allowance?.takeIf { it > 0 } ?: "") }),
-        "Leave & Permissions" to (listOf(listOf("Date","Leave","Leave days","Permission minutes")) +
-            rows.filter { it.leave != null || (it.day?.permissionMinutes ?: 0)>0 }.map { listOf(it.date.toString(),it.leave?.type ?: "",(it.leave?.halfDays ?: 0)/2.0,it.day?.permissionMinutes ?: 0) }),
-        "Overtime & C-OFF" to (listOf(listOf("Date","Classification","OT minutes","C-OFF earned (days)","C-OFF used (days)")) +
-            rows.filter { (it.day?.otMinutes ?: 0)>0 || !it.day?.extraWork.isNullOrBlank() || it.leave?.type=="C-OFF" }.map {
-                listOf(it.date.toString(),it.day?.extraWork ?: "",it.day?.otMinutes ?: 0,(it.day?.coffHalfDays ?: 0)/2.0,if(it.leave?.type=="C-OFF") it.leave.halfDays/2.0 else 0.0) }),
-        "Corrections History" to (listOf(listOf("Work date","Modified at","Original IN","Original OUT","New IN","New OUT","Reason")) +
+
+    fun sheets(): LinkedHashMap<String, List<List<Any>>> = linkedMapOf(
+        REPORT_SUMMARY to (listOf(
+            listOf("Measure", "Value"),
+            listOf("Report period", exportPeriod),
+            listOf("Attendance through", exportAsOf),
+            listOf("Report status", exportStatus),
+            listOf("Reporting time zone", ledger.zone.id),
+        ) + listOf(
+            "Employee" to ledger.profile.name, "Employee ID" to ledger.profile.employeeId,
+            "Phone" to ledger.profile.phone, "Company" to ledger.profile.company,
+            "Designation" to ledger.profile.designation,
+        ).mapNotNull { (key, value) -> value.trim().takeIf(String::isNotEmpty)?.let { listOf(key, it) } } +
+            metrics() + listOf(
+            listOf("How attendance is calculated", formula),
+            listOf("Terms", "CL = casual leave; C-OFF = compensatory off; LOP = loss of pay; OT = overtime. Totals use saved records. Punch times use each record’s work time zone."),
+        )),
+        REPORT_DAILY to (listOf(listOf("Work date", "Scheduled hours", "Punch in", "Punch out", "Work (min)", "Status", "Late", "Allowance")) +
+            rows.map { r ->
+                listOf(r.date.toString(), if (r.scheduled) ledger.schedule(r.date, r.rules) else "",
+                    ledger.time(r.day?.inAt, r.day), ledger.time(r.day?.outAt, r.day),
+                    r.day?.takeIf { it.outAt != null }?.workedMinutes ?: "", r.status(today), if (r.day?.late == true) "Yes" else "",
+                    when (r.day?.allowance) { 1 -> "First band"; 2 -> "Second band"; else -> "" })
+            }),
+        REPORT_LEAVE to (listOf(listOf("Work date", "Leave type", "Leave (days)", "Permission (min)")) +
+            rows.filter { it.leave != null || (it.day?.permissionMinutes ?: 0) > 0 }.map {
+                listOf(it.date.toString(), it.leave?.type?.let(::leaveLabel).orEmpty(),
+                    (it.leave?.halfDays ?: 0) / 2.0, it.day?.permissionMinutes ?: 0)
+            }),
+        REPORT_EXTRA to (listOf(listOf("Work date", "Classification", "Overtime (min)", "C-OFF earned (days)", "C-OFF used (days)")) +
+            rows.filter { (it.day?.otMinutes ?: 0) > 0 || !it.day?.extraWork.isNullOrBlank() || it.leave?.type == "C-OFF" }.map {
+                val classification = when (it.day?.extraWork) {
+                    "OT" -> "Overtime"
+                    "C_OFF", "C-OFF" -> "Compensatory off"
+                    else -> it.day?.extraWork.orEmpty()
+                }
+                listOf(it.date.toString(), classification, it.day?.otMinutes ?: 0,
+                    (it.day?.coffHalfDays ?: 0) / 2.0, if (it.leave?.type == "C-OFF") it.leave.halfDays / 2.0 else 0.0)
+            }),
+        REPORT_CORRECTIONS to (listOf(listOf("Work date", "Modified at", "Original in", "Original out", "Corrected in", "Corrected out", "Reason")) +
             audit.map { listOf(it.date, Instant.ofEpochMilli(it.at).atZone(ledger.zone).toLocalDateTime().toString(),
-                ledger.time(it.originalIn,byDate[it.date]),ledger.time(it.originalOut,byDate[it.date]),
-                ledger.time(it.correctedIn,byDate[it.date]),ledger.time(it.correctedOut,byDate[it.date]),it.reason) })
+                ledger.time(it.originalIn, byDate[it.date]), ledger.time(it.originalOut, byDate[it.date]),
+                ledger.time(it.correctedIn, byDate[it.date]), ledger.time(it.correctedOut, byDate[it.date]), it.reason) }),
     )
 }

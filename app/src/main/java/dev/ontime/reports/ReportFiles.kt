@@ -10,6 +10,10 @@ internal enum class Format(val ext: String,val mime: String) {
     PDF("pdf","application/pdf"),
     EXCEL("xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 
+    val displayName get() = if (this == PDF) "PDF" else "Excel"
+    val detail get() = if (this == PDF) "Print-ready summary and daily record"
+        else "Filterable worksheets with numeric totals"
+
     fun write(report: PeriodReport, stream: OutputStream) = when(this) {
         PDF -> writePdf(report, stream)
         EXCEL -> Workbook.write(report.sheets(),stream)
