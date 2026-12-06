@@ -106,6 +106,27 @@ class AccessibilityUiTest {
         composeRule.runOnIdle { assertEquals(1, punchCount.intValue) }
     }
 
+    @Test fun previousDayAccessiblePunchOutConfirmsTheDateBeforeRecording() {
+        val punchCount = mutableIntStateOf(0)
+        composeRule.setContent {
+            OnTimeTheme {
+                PreviousPunchOutAction(date = "2026-12-03", enabled = true) { punchCount.intValue++ }
+            }
+        }
+
+        fun openConfirmation() {
+            composeRule.onNodeWithText("Punch Out for 2026-12-03 with confirmation").performClick()
+            composeRule.onNodeWithText("Confirm Punch Out").assertExists()
+            composeRule.onNodeWithText("This will record the current time as Punch Out for 2026-12-03.").assertExists()
+        }
+        openConfirmation()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.runOnIdle { assertEquals(0, punchCount.intValue) }
+        openConfirmation()
+        composeRule.onNodeWithText("Confirm").performClick()
+        composeRule.runOnIdle { assertEquals(1, punchCount.intValue) }
+    }
+
     @Test fun punchInSwipeTracksTheDragAndChangesToPunchOutAfterRelease() {
         val punchCount = mutableIntStateOf(0)
         composeRule.setContent {

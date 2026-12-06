@@ -270,8 +270,10 @@ private fun UpdateControl(automaticActivity: FragmentActivity? = null, updateReq
             if (!openedFromNotification && now - lastCheck < UPDATE_CHECK_GAP_MS) return@LaunchedEffect
             val previousCheck = lastCheck
             lastCheck = now
+            var checkSucceeded = false
             try {
                 val current = Updater.check(context)
+                checkSucceeded = true
                 if (current?.tag != release?.tag) {
                     apk = null
                     message = ""
@@ -285,7 +287,9 @@ private fun UpdateControl(automaticActivity: FragmentActivity? = null, updateReq
                 if (openedFromNotification && release == null) message = "Could not check for updates. Try again in Profile."
             }
             release?.let { UpdateAlerts.publish(context, it.tag) }
-            if (openedFromNotification) handledRequest = updateRequest
+            handledRequest = handledUpdateRequest(
+                handledRequest, updateRequest, checkSucceeded, knownRelease = release != null,
+            )
         }
         LaunchedEffect(release?.tag, handledRequest, checkOnResume) {
             val next = release ?: return@LaunchedEffect

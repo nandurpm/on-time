@@ -9,7 +9,7 @@ Use JDK 17 with Android SDK Platform 35 and Build Tools 35.0.0. Run these comman
 ./gradlew connectedDebugAndroidTest
 ```
 
-The local default debug APK uses package ID `dev.ontime`, version `5.0.3` and minimum Android 8.0; CI can inject release version metadata. It uses an Android debug certificate. A release signed with the production identity requires a separate installation if the debug build is already installed. Export a backup before removing the debug build.
+The local debug APK uses package ID `dev.ontime`, the version from `.github/release-version`, and minimum Android 8.0. CI can inject release version metadata. Android will not install the production-signed APK over the debug-signed APK for the same package. Export and verify a backup before uninstalling the debug build, or use a separate test device.
 
 ## Specification review
 
