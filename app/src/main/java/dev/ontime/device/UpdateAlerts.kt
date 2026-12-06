@@ -19,6 +19,11 @@ import kotlinx.coroutines.CancellationException
 
 internal fun shouldAlertForUpdate(tag: String, previous: String?): Boolean = tag != previous
 
+// Keep a notification tap pending after an offline check with no known release.
+internal fun handledUpdateRequest(
+    handled: Int, requested: Int, checkSucceeded: Boolean, knownRelease: Boolean,
+): Int = if (requested > handled && (checkSucceeded || knownRelease)) requested else handled
+
 internal object UpdateAlerts {
     const val OPEN_UPDATE = "dev.ontime.action.OPEN_UPDATE"
     const val POPUP_DISMISSED_TAG = "popup_dismissed_tag"

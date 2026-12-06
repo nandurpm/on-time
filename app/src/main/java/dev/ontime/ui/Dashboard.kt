@@ -305,8 +305,7 @@ fun Dashboard(
                     color = Orange,
                 )
                 if (canPunchOut) {
-                    SwipePunchAction("Punch Out for ${entry.date}", PunchSwipeKind.OUT, !busy,
-                        onAccessiblePunch = { openHistory(entry.date) }) { punch(false, prior = entry) }
+                    PreviousPunchOutAction(date = entry.date, enabled = !busy) { punch(false, prior = entry) }
                 }
                 OutlinedButton(onClick = { openHistory(entry.date) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Review in History")
@@ -487,11 +486,29 @@ private fun MonthlyLeaveBalance(label: String, value: String, modifier: Modifier
 }
 
 @Composable
-internal fun PunchConfirmationDialog(isPunchIn: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+internal fun PreviousPunchOutAction(date: String, enabled: Boolean, onPunch: () -> Unit) {
+    var confirming by remember(date) { mutableStateOf(false) }
+    SwipePunchAction("Punch Out for $date", PunchSwipeKind.OUT, enabled,
+        onAccessiblePunch = { confirming = true }, onPunch = onPunch)
+    if (confirming && enabled) {
+        PunchConfirmationDialog(
+            isPunchIn = false,
+            onDismiss = { confirming = false },
+            onConfirm = { confirming = false; onPunch() },
+            workDate = date,
+        )
+    }
+}
+
+@Composable
+internal fun PunchConfirmationDialog(
+    isPunchIn: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit, workDate: String? = null,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isPunchIn) "Confirm Punch In" else "Confirm Punch Out") },
-        text = { Text("This will record the current time.") },
+        text = { Text(workDate?.let { "This will record the current time as Punch Out for $it." }
+            ?: "This will record the current time.") },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Confirm") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
