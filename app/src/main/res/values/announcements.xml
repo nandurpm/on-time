@@ -1,0 +1,4 @@
+<resources>
+    <string name="announcements_channel_id" translatable="false">ontime_announcements</string>
+    <string name="announcements_channel_name">ON TIME announcements</string>
+</resources>
