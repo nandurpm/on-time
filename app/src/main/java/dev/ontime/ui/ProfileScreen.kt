@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import dev.ontime.BuildConfig
 import dev.ontime.cloud.Cloud
 import dev.ontime.data.*
 import dev.ontime.device.DeviceSettings
@@ -98,6 +99,9 @@ fun ProfileScreen(
             item {
                 BrandHeader()
                 ScreenHeading("Profile & settings", "Manage your account and attendance preferences")
+            }
+            if (BuildConfig.FIREBASE_TEST_DEVICE_SCREEN && isCurrent) {
+                item(key = "firebase-phone-test") { FirebaseTestDeviceEntry() }
             }
             item {
                 Section("") {
