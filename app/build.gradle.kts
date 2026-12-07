@@ -32,6 +32,10 @@ val firebaseBroadcastEnabled = providers.environmentVariable("FIREBASE_BROADCAST
 require(!firebaseBroadcastEnabled || firebaseConfigured) {
     "Broadcast enrollment requires a complete Firebase Android configuration."
 }
+val firebaseTestDeviceScreen = providers.environmentVariable("FIREBASE_TEST_DEVICE_SCREEN").orNull == "true"
+require(!firebaseTestDeviceScreen || (firebaseConfigured && !firebaseBroadcastEnabled)) {
+    "The test-device screen requires Firebase and must not join the live audience."
+}
 val localVersionName = providers.fileContents(rootProject.layout.projectDirectory.file(".github/release-version"))
     .asText.get().trim().removePrefix("v")
 val localVersionParts = localVersionName.split('.').map(String::toInt)
@@ -50,6 +54,7 @@ android {
         versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: localVersionCode
         versionName = providers.environmentVariable("VERSION_NAME").orNull ?: localVersionName
         buildConfigField("boolean", "FIREBASE_BROADCAST_ENABLED", firebaseBroadcastEnabled.toString())
+        buildConfigField("boolean", "FIREBASE_TEST_DEVICE_SCREEN", firebaseTestDeviceScreen.toString())
         if (firebaseConfigured) firebaseResources.forEach { (key, resource) ->
             resValue("string", resource, firebaseConfig.getValue(key))
         }
