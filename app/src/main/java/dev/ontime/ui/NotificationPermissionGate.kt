@@ -36,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import dev.ontime.device.AnnouncementPush
 import dev.ontime.device.Reminders
 
 /** Gate normal app access, but not the verified required-update screen. */
@@ -61,7 +62,10 @@ internal fun NotificationPermissionGate(activity: FragmentActivity): Boolean {
         onDispose { activity.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(allowed) {
-        if (allowed) Reminders.schedule(activity)
+        if (allowed) {
+            Reminders.schedule(activity)
+            AnnouncementPush.register(activity)
+        }
     }
     if (allowed) return true
 
