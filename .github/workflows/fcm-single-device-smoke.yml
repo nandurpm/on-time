@@ -1,0 +1,120 @@
+name: ON TIME isolated push delivery smoke
+on:
+  push:
+    branches: ['dot/fcm-single-device-smoke-20261207']
+    paths: ['.github/workflows/fcm-single-device-smoke.yml']
+permissions:
+  contents: read
+concurrency:
+  group: on-time-fcm-single-device-smoke
+  cancel-in-progress: false
+jobs:
+  isolated:
+    if: github.repository == 'nandurpm/on-time' && github.ref == 'refs/heads/dot/fcm-single-device-smoke-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - name: Use correct Git object format
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          if [[ ${#SOURCE_SHA} -eq 64 ]]; then
+            echo GIT_DEFAULT_HASH=sha256 >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify exact checkout before using configuration
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Build only unsigned debug and instrumentation APKs
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_SENDER_ID: ${{ secrets.FIREBASE_SENDER_ID }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_BROADCAST_ENABLED: 'false'
+        run: |
+          set -euo pipefail
+          test "$FIREBASE_PROJECT_ID" = on-time-bf87a
+          for key in FIREBASE_APP_ID FIREBASE_SENDER_ID FIREBASE_API_KEY; do
+            test -n "${!key}"
+          done
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          ./gradlew assembleDebug assembleDebugAndroidTest
+      - name: Start the disposable Google APIs emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/ontime-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-33;google_apis;x86_64'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image"
+          sudo chmod 666 /dev/kvm
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" start-server
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name ontime-push-smoke --path "$ANDROID_AVD_HOME/ontime-push-smoke.avd" --package "$image"
+          test -f "$ANDROID_AVD_HOME/ontime-push-smoke.ini"
+          "$ANDROID_HOME/emulator/emulator" -avd ontime-push-smoke -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader -feature -Vulkan -accel on -memory 2048 -cores 2 >"$RUNNER_TEMP/ontime-emulator.log" 2>&1 &
+          emulator_pid=$!
+          deadline=$((SECONDS + 240))
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              tail -70 "$RUNNER_TEMP/ontime-emulator.log" >&2
+              exit 1
+            fi
+            if [[ "$(timeout 5 "$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+              timeout 10 "$adb" -s emulator-5554 shell input keyevent 82 || true
+              exit 0
+            fi
+            sleep 2
+          done
+          tail -70 "$RUNNER_TEMP/ontime-emulator.log" >&2
+          exit 1
+      - name: Obtain and seal one emulator registration token
+        run: |
+          set -euo pipefail
+          umask 077
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 install app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell am instrument -w -e fcmSmoke true \
+            -e class 'dev.ontime.device.AnnouncementDeliverySmokeTest#prepareSingleDevice' \
+            dev.ontime.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/ontime-prepare.txt"
+          grep -Fq 'OK (1 test)' "$RUNNER_TEMP/ontime-prepare.txt"
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 exec-out run-as dev.ontime cat files/fcm-smoke-token | \
+            openssl pkeyutl -encrypt -pubin -inkey tools/fcm-smoke-public.pem \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -out "$RUNNER_TEMP/ontime-smoke-token.enc"
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell input keyevent KEYCODE_HOME
+      - name: Transfer only the encrypted token
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ON-TIME-single-emulator-encrypted-token
+          path: ${{ runner.temp }}/ontime-smoke-token.enc
+          if-no-files-found: error
+          retention-days: 1
+      - name: Await the exact test notification, never a user broadcast
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell am instrument -w -e fcmSmoke true \
+            -e fcmSmokeTitle "'ON TIME test ${GITHUB_RUN_ID}'" \
+            -e class 'dev.ontime.device.AnnouncementDeliverySmokeTest#verifyDeliveredNotification' \
+            dev.ontime.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/ontime-delivery.txt"
+          grep -Fq 'OK (1 test)' "$RUNNER_TEMP/ontime-delivery.txt"
+      - name: Discard emulator and transient material
+        if: always()
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell run-as dev.ontime rm -f files/fcm-smoke-token || true
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill || true
+          rm -f "$RUNNER_TEMP/ontime-smoke-token.enc"
