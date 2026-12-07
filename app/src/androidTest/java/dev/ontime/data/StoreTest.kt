@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ontime.ui.correctionMinute
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
@@ -211,6 +212,31 @@ class StoreTest {
         Assert.assertEquals("FULL_DAY", rows.getValue("2026-12-03").status)
         Assert.assertEquals(0, rows.getValue("2026-12-04").permissionMinutes)
         Assert.assertEquals("HALF_DAY", rows.getValue("2026-12-04").status)
+    }
+
+    @Test fun returningToSavedPunchMinuteKeepsBothLocationsAndConsumesNoCorrection() = runBlocking {
+        current = LocalDateTime.parse("2026-12-03T08:13:45.123")
+        store.punchIn(location = Fix(0.0, 0.0, 5f, epoch(current)))
+        current = LocalDateTime.parse("2026-12-03T17:00:31.456")
+        store.punchOut(location = Fix(0.0, 0.0, 5f, epoch(current)))
+        val original = store.days.first().single()
+        val queued = store.pending()
+        Assert.assertNotNull(original.inLocation)
+        Assert.assertNotNull(original.outLocation)
+
+        val workDate = LocalDate.parse(original.date)
+        val moved = correctionMinute(original.inAt, workDate.atTime(8, 14), india)
+        val restored = correctionMinute(original.inAt, workDate.atTime(8, 13), india)
+        Assert.assertNotEquals(original.inAt, moved)
+        Assert.assertEquals(original.inAt, restored)
+
+        val failure = runCatching {
+            store.correct(original.date, requireNotNull(restored), original.outAt, "Test no-op")
+        }.exceptionOrNull()
+        Assert.assertEquals("Punch times and classification are unchanged.", failure?.message)
+        Assert.assertEquals(original, store.days.first().single())
+        Assert.assertTrue(store.corrections.first().isEmpty())
+        Assert.assertEquals(queued, store.pending())
     }
 
     @Test fun failedOrFutureCorrectionsRollBackAndLimitIsAtomic() = runBlocking {

@@ -548,8 +548,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         }
         val arrivalDefault = shiftTime(if (saturday) "saturdayStart" else "weekdayStart", defaults.start)
         val departureDefault = shiftEnd ?: shiftTime(if (saturday) "saturdayEnd" else "weekdayEnd", defaults.end(chosen))
-        var arrival by remember(selected) { mutableStateOf(rec?.inAt) }
-        var end by remember(selected) { mutableStateOf(rec?.outAt) }
+        val baseline = remember(selected) { rec }
+        var arrival by remember(selected) { mutableStateOf(baseline?.inAt) }
+        var end by remember(selected) { mutableStateOf(baseline?.outAt) }
         val offDay = !workdayForLeave
         var extraWork by remember(selected) { mutableStateOf(rec?.extraWork.orEmpty()) }
         var nextDay by remember(selected) { mutableStateOf(rec?.outAt?.let {
@@ -558,22 +559,16 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         var reason by remember(selected) { mutableStateOf("") }
         var validationRequested by remember(selected) { mutableStateOf(false) }
         var selectionError by remember(selected) { mutableStateOf("") }
-        fun chooseTime(current: Long?, fallback: LocalTime, date: LocalDate = chosen, onTimeSelected: (Long) -> Unit) {
+        fun chooseTime(current: Long?, original: Long?, fallback: LocalTime, date: LocalDate = chosen, onTimeSelected: (Long) -> Unit) {
             val initial = current?.let { Instant.ofEpochMilli(it).atZone(recordZone).toLocalTime() }
                 ?: fallback
             TimePickerDialog(context, { _, hour, minute ->
-                val time = date.atTime(hour, minute)
-                val offsets = recordZone.rules.getValidOffsets(time)
-                if (offsets.isEmpty()) {
+                val replacement = correctionMinute(original, date.atTime(hour, minute), recordZone)
+                if (replacement == null) {
                     selectionError = "This time is skipped by a clock change. Choose another time."
                 } else {
                     selectionError = ""
-                    val previous = current?.let { Instant.ofEpochMilli(it).atZone(recordZone) }
-                    val originalMinute = previous?.toLocalDateTime()?.withSecond(0)?.withNano(0)
-                    onTimeSelected(
-                        if (originalMinute == time) current
-                        else time.toInstant(offsets.first()).toEpochMilli(),
-                    )
+                    onTimeSelected(replacement)
                 }
             }, initial.hour, initial.minute, android.text.format.DateFormat.is24HourFormat(context)).show()
         }
@@ -582,6 +577,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         val outTime = end
         val error = when {
             correctionsRemaining == 0 -> "Monthly correction limit reached."
+            rec?.inAt != baseline?.inAt || rec?.outAt != baseline?.outAt ||
+                rec?.extraWork != baseline?.extraWork || rec?.zone != baseline?.zone ->
+                "This attendance record changed. Close and reopen the correction."
             selectionError.isNotBlank() -> selectionError
             inTime == null && validationRequested -> "Choose a Punch In time."
             inTime == null -> ""
@@ -602,10 +600,10 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("$quotaLabel in $quotaMonthName (India time)", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = { chooseTime(arrival, arrivalDefault) { arrival = it } }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { chooseTime(arrival, baseline?.inAt, arrivalDefault) { arrival = it } }, modifier = Modifier.fillMaxWidth()) {
                         Text("Punch In: ${arrival?.let { displayTime(it, recordZone) } ?: "Choose time"}")
                     }
-                    OutlinedButton(onClick = { chooseTime(end, departureDefault, if (nextDay) chosen.plusDays(1) else chosen) { end = it } }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { chooseTime(end, baseline?.outAt, departureDefault, if (nextDay) chosen.plusDays(1) else chosen) { end = it } }, modifier = Modifier.fillMaxWidth()) {
                         Text("Punch Out: ${end?.let { displayTime(it, recordZone) } ?: "Choose time (optional)"}")
                     }
                     Toggle("Punch Out is the next day", nextDay) { nextDay = it; end = null }
