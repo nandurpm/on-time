@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import dev.ontime.BuildConfig
 import dev.ontime.cloud.Cloud
 import dev.ontime.data.*
 import dev.ontime.device.AvailableUpdateNotice
@@ -170,7 +171,14 @@ private fun App(activity: FragmentActivity, store: Store, settings: Map<String, 
     Scaffold(
         containerColor = Paper,
         snackbarHost = { SnackbarHost(host) },
-        topBar = { AvailableUpdateNotice(activity, updateRequest) },
+        topBar = {
+            Column {
+                AvailableUpdateNotice(activity, updateRequest)
+                if (BuildConfig.FIREBASE_TEST_DEVICE_SCREEN && welcomed && page == "Profile") {
+                    FirebaseTestDeviceEntry()
+                }
+            }
+        },
         bottomBar = {
             if (welcomed)
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
