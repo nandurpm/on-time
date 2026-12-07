@@ -40,7 +40,9 @@
 #    publishes, and verifies the downloads. Never retag or replace a public release.
 #
 # GitHub UI alternative: Actions > Signed release > Run workflow > main.
-# Set release_tag; leave Publish unchecked for a candidate. Check it only to publish.
+# For a production-style push candidate, set release_tag, enable firebase_notifications,
+# and leave publish and firebase_smoke unchecked. Public builds always require Firebase
+# client configuration and never expose the test screen or join the timed-message topic.
 # A main push that changes .github/release-version or a v* tag push can also
 # trigger publication. Do not change the marker or push a tag for a candidate.
 # CLI reference: https://cli.github.com/manual/gh_workflow_run
@@ -61,6 +63,10 @@ on:
         description: 'Publish to GitHub Releases instead of building a signed candidate'
         type: boolean
         default: false
+      firebase_notifications:
+        description: 'Enable ordinary Firebase notifications for a signed production-style candidate; no diagnostic screen'
+        type: boolean
+        default: false
       firebase_smoke:
         description: 'Enable Firebase for a signed single-device candidate only'
         type: boolean
@@ -79,21 +85,22 @@ jobs:
       SUPABASE_URL: ${{ vars.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
       FIREBASE_SMOKE: ${{ inputs.firebase_smoke == true }}
+      FIREBASE_FOR_PUBLIC_BUILD: ${{ inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true }}
       FIREBASE_BROADCAST_ENABLED: 'false'
     steps:
-      - name: Validate single-device Firebase build
+      - name: Validate Firebase build mode and client configuration
         env:
-          FIREBASE_PROJECT_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_PROJECT_ID || '' }}
-          FIREBASE_APP_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_APP_ID || '' }}
-          FIREBASE_SENDER_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_SENDER_ID || '' }}
-          FIREBASE_API_KEY: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_API_KEY || '' }}
+          FIREBASE_PROJECT_ID: ${{ (inputs.firebase_smoke == true || inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true) && secrets.FIREBASE_PROJECT_ID || '' }}
+          FIREBASE_APP_ID: ${{ (inputs.firebase_smoke == true || inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true) && secrets.FIREBASE_APP_ID || '' }}
+          FIREBASE_SENDER_ID: ${{ (inputs.firebase_smoke == true || inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true) && secrets.FIREBASE_SENDER_ID || '' }}
+          FIREBASE_API_KEY: ${{ (inputs.firebase_smoke == true || inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true) && secrets.FIREBASE_API_KEY || '' }}
           PUBLISH_REQUESTED: ${{ inputs.publish == true }}
         run: |
           set -euo pipefail
-          if [[ "$FIREBASE_SMOKE" == true ]]; then
-            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$PUBLISH_REQUESTED" == true ]]; then
-              echo '::error::Firebase smoke builds are signed candidates only'; exit 1
-            fi
+          if [[ "$FIREBASE_SMOKE" == true && ( "$GITHUB_EVENT_NAME" != workflow_dispatch || "$PUBLISH_REQUESTED" == true || "$FIREBASE_FOR_PUBLIC_BUILD" == true ) ]]; then
+            echo '::error::Select either an isolated Firebase smoke build or an ordinary Firebase candidate; smoke can never publish'; exit 1
+          fi
+          if [[ "$FIREBASE_SMOKE" == true || "$FIREBASE_FOR_PUBLIC_BUILD" == true ]]; then
             if [[ "$FIREBASE_PROJECT_ID" != on-time-bf87a ]]; then
               echo '::error::Expected the ON TIME Firebase project'; exit 1
             fi
@@ -178,11 +185,39 @@ jobs:
       - name: Build and test release APK
         env:
           FIREBASE_TEST_DEVICE_SCREEN: ${{ inputs.firebase_smoke == true }}
-          FIREBASE_PROJECT_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_PROJECT_ID || '' }}
-          FIREBASE_APP_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_APP_ID || '' }}
-          FIREBASE_SENDER_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_SENDER_ID || '' }}
-          FIREBASE_API_KEY: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_API_KEY || '' }}
+          FIREBASE_PROJECT_ID: ${{ (inputs.firebase_smoke == true || inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true) && secrets.FIREBASE_PROJECT_ID || '' }}
+          FIREBASE_APP_ID: ${{ (inputs.firebase_smoke == true || inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true) && secrets.FIREBASE_APP_ID || '' }}
+          FIREBASE_SENDER_ID: ${{ (inputs.firebase_smoke == true || inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true) && secrets.FIREBASE_SENDER_ID || '' }}
+          FIREBASE_API_KEY: ${{ (inputs.firebase_smoke == true || inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true) && secrets.FIREBASE_API_KEY || '' }}
         run: ./gradlew testReleaseUnitTest lintRelease assembleRelease
+      - name: Verify packaged Firebase mode without exposing configuration
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          data=$(mktemp)
+          trap 'rm -f "$data"' EXIT
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump resources "$apk" > "$data"
+          for resource in google_app_id project_id gcm_defaultSenderId google_api_key; do
+            if [[ "$FIREBASE_SMOKE" == true || "$FIREBASE_FOR_PUBLIC_BUILD" == true ]]; then
+              grep -Eq "string/${resource}([[:space:]]|$)" "$data" || { echo "::error::APK missing expected Firebase resource name: ${resource}"; exit 1; }
+            else
+              if grep -Eq "string/${resource}([[:space:]]|$)" "$data"; then
+                echo "::error::Unconfigured candidate unexpectedly contains Firebase client resources"; exit 1
+              fi
+            fi
+          done
+          python3 - "$apk" "$FIREBASE_SMOKE" <<'PY'
+          import sys
+          import zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              dex = [apk.read(n) for n in apk.namelist() if n.endswith(".dex")]
+          if not dex:
+              raise SystemExit("APK contains no DEX")
+          diagnostic = any(b"Test push on this phone" in part for part in dex)
+          if diagnostic != (sys.argv[2] == "true"):
+              raise SystemExit("APK diagnostic visibility does not match the selected build mode")
+          print("Verified Firebase configuration mode and diagnostic screen policy.")
+          PY
       - name: Transfer unsigned APK to signing job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
