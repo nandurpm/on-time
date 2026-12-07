@@ -59,9 +59,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image"
           printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n ontime-push-smoke -k "$image"
           nohup "$ANDROID_HOME/emulator/emulator" -avd ontime-push-smoke -port 5554 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot >"$RUNNER_TEMP/ontime-emulator.log" 2>&1 &
-          adb -s emulator-5554 wait-for-device
+          timeout 90 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 wait-for-device
           for i in $(seq 1 90); do
-            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then exit 0; fi
+            if [[ "$("$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then exit 0; fi
             sleep 3
           done
           exit 1
@@ -69,16 +69,16 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          adb -s emulator-5554 install app/build/outputs/apk/debug/app-debug.apk
-          adb -s emulator-5554 install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb -s emulator-5554 shell am instrument -w -e fcmSmoke true \
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 install app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell am instrument -w -e fcmSmoke true \
             -e class 'dev.ontime.device.AnnouncementDeliverySmokeTest#prepareSingleDevice' \
             dev.ontime.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/ontime-prepare.txt"
           grep -Fq 'OK (1 test)' "$RUNNER_TEMP/ontime-prepare.txt"
-          adb -s emulator-5554 exec-out run-as dev.ontime cat files/fcm-smoke-token | \
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 exec-out run-as dev.ontime cat files/fcm-smoke-token | \
             openssl pkeyutl -encrypt -pubin -inkey tools/fcm-smoke-public.pem \
             -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -out "$RUNNER_TEMP/ontime-smoke-token.enc"
-          adb -s emulator-5554 shell input keyevent KEYCODE_HOME
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell input keyevent KEYCODE_HOME
       - name: Transfer only the encrypted token
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -89,7 +89,7 @@ jobs:
       - name: Await the exact test notification, never a user broadcast
         run: |
           set -euo pipefail
-          adb -s emulator-5554 shell am instrument -w -e fcmSmoke true \
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell am instrument -w -e fcmSmoke true \
             -e fcmSmokeTitle "'ON TIME test ${GITHUB_RUN_ID}'" \
             -e class 'dev.ontime.device.AnnouncementDeliverySmokeTest#verifyDeliveredNotification' \
             dev.ontime.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/ontime-delivery.txt"
@@ -97,6 +97,6 @@ jobs:
       - name: Discard emulator and transient material
         if: always()
         run: |
-          adb -s emulator-5554 shell run-as dev.ontime rm -f files/fcm-smoke-token || true
-          adb -s emulator-5554 emu kill || true
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell run-as dev.ontime rm -f files/fcm-smoke-token || true
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill || true
           rm -f "$RUNNER_TEMP/ontime-smoke-token.enc"
