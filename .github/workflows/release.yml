@@ -177,6 +177,7 @@ jobs:
           done
       - name: Build and test release APK
         env:
+          FIREBASE_TEST_DEVICE_SCREEN: ${{ inputs.firebase_smoke == true }}
           FIREBASE_PROJECT_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_PROJECT_ID || '' }}
           FIREBASE_APP_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_APP_ID || '' }}
           FIREBASE_SENDER_ID: ${{ inputs.firebase_smoke == true && secrets.FIREBASE_SENDER_ID || '' }}
