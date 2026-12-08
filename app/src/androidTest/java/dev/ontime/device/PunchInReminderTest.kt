@@ -93,4 +93,65 @@ class PunchInReminderTest {
             db.close()
         }
     }
+
+    @Test fun lunchRequiresPunchAndPostsOnceWithTheDayLanguage() = runBlocking {
+        val base = ApplicationProvider.getApplicationContext<Context>()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            base.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(base.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val context = object : ContextWrapper(base) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                super.getSharedPreferences("lunch_test_$name", mode)
+        }
+        val prefs = DevicePrefs(context).prefs
+        val manager = requireNotNull(base.getSystemService(NotificationManager::class.java))
+        val zone = ZoneId.of("Asia/Kolkata")
+        val kind = Reminder.LUNCH
+        val notificationId = 100 + kind.ordinal
+        for ((date, extraWork) in listOf(LocalDate.parse("2026-12-07") to "",
+                                         LocalDate.parse("2026-12-13") to "OT")) {
+            val punchClock = Clock.fixed(date.atTime(8, 10).atZone(zone).toInstant(), zone)
+            val lunchClock = Clock.fixed(date.atTime(LUNCH_TIME).atZone(zone).toInstant(), zone)
+            val intent = Intent()
+                .putExtra("kind", kind.name)
+                .putExtra("date", date.toString())
+                .putExtra("at", lunchClock.millis())
+            val db = Room.inMemoryDatabaseBuilder(base, LocalDb::class.java).build()
+            prefs.edit().clear().commit()
+            try {
+                val store = Store(db, punchClock)
+                Reminders.deliver(context, intent, store, lunchClock)
+                assertEquals(null, prefs.getString("delivered_$kind", null))
+                store.punchIn(extraWork = extraWork)
+                Reminders.deliver(context, intent, store, lunchClock)
+                assertEquals(date.toString(), prefs.getString("delivered_$kind", null))
+                var posted = manager.activeNotifications.firstOrNull { it.id == notificationId }
+                repeat(20) {
+                    if (posted == null) {
+                        delay(50)
+                        posted = manager.activeNotifications.firstOrNull { it.id == notificationId }
+                    }
+                }
+                val notification = requireNotNull(posted).notification
+                assertEquals("lunch", notification.channelId)
+                val expected = if (extraWork.isEmpty()) "🍱 மதிய உணவு நேரம்!" else "🍱 Time for lunch!"
+                assertEquals(expected, notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+                manager.cancel(notificationId)
+                repeat(20) {
+                    if (manager.activeNotifications.any { it.id == notificationId }) delay(50)
+                }
+                Reminders.deliver(context, intent, store, lunchClock)
+                delay(100)
+                assertTrue(manager.activeNotifications.none { it.id == notificationId })
+            } finally {
+                manager.cancel(notificationId)
+                prefs.edit().clear().commit()
+                db.close()
+            }
+        }
+    }
+
 }

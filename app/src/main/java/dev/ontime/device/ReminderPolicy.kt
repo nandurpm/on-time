@@ -16,7 +16,8 @@ import dev.ontime.domain.secondShiftFullDayTarget
 internal enum class Reminder(val label: String, val defaultTime: String, val defaultEnabled: Boolean = true) {
     FIRST("Morning reminder", "08:05"), URGENT("Urgent morning reminder", "08:12"),
     OUT("Weekday punch out", "17:00"), SAT("Saturday punch out", "15:30"),
-    SECOND("Second-shift punch out", "16:01"), HOLIDAY("Holiday greeting", "08:05")
+    SECOND("Second-shift punch out", "16:01"), HOLIDAY("Holiday greeting", "08:05"),
+    LUNCH("Lunch reminder", "12:55")
 }
 
 
@@ -42,6 +43,7 @@ internal fun morningTimeAllowed(kind: Reminder, time: LocalTime, settings: Map<S
 
 internal fun effectiveReminderTime(kind: Reminder, settings: Map<String, String>, saved: String?): LocalTime? {
     if (kind == Reminder.SECOND) return null // Scheduled from the saved punch, not a daily time.
+    if (kind == Reminder.LUNCH) return LUNCH_TIME
     val configured = saved?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
         ?: (when (kind) {
             Reminder.OUT -> settings["weekdayEnd"]
@@ -67,6 +69,8 @@ internal fun shouldNotify(
     scheduled: LocalTime? = null,
 ): Boolean {
     if (kind == Reminder.HOLIDAY) return holiday
+    if (kind == Reminder.LUNCH) return punchedIn && now >= LUNCH_TIME &&
+        now < LUNCH_TIME.plusMinutes(LUNCH_GRACE_MINUTES)
     if (holiday || !workingDay) return false
     return when (kind) {
         Reminder.FIRST, Reminder.URGENT -> !punchedIn && !punchedOut &&
@@ -75,7 +79,7 @@ internal fun shouldNotify(
         Reminder.OUT -> punchedIn && !punchedOut && !secondShift && weekday != DayOfWeek.SATURDAY
         Reminder.SAT -> punchedIn && !punchedOut && !secondShift && weekday == DayOfWeek.SATURDAY
         Reminder.SECOND -> punchedIn && !punchedOut && secondShift
-        Reminder.HOLIDAY -> false
+        Reminder.HOLIDAY, Reminder.LUNCH -> false
     }
 }
 

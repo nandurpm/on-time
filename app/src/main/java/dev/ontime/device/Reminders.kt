@@ -58,19 +58,21 @@ object Reminders {
             val secondTarget = if (kind == Reminder.SECOND && todayRecord?.outAt == null)
                 todayRecord?.let(::secondShiftReminderInstant) else null
             val alreadyDelivered = prefs.getString("delivered_$kind", null) == todayKey
-            if (!enabled || (time == null && secondTarget == null) ||
+            val lunchTarget = if (kind == Reminder.LUNCH && !alreadyDelivered)
+                lunchReminderInstant(date, zone, todayRecord?.inAt, now.toInstant()) else null
+            if (!enabled || (kind == Reminder.LUNCH && lunchTarget == null) || (time == null && secondTarget == null) ||
                 (kind == Reminder.SECOND && (alreadyDelivered ||
                     secondTarget?.isBefore(now.toInstant().minusSeconds(3600)) == true))) {
                 PendingIntent.getBroadcast(context, 500 + kind.ordinal, intent,
                     PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let(alarm::cancel)
                 continue
             }
-            val today = secondTarget?.atZone(zone) ?: date.atTime(requireNotNull(time)).atZone(zone)
+            val today = (secondTarget ?: lunchTarget)?.atZone(zone) ?: date.atTime(requireNotNull(time)).atZone(zone)
             val start = shiftStart(settings, date.dayOfWeek)
             val handled = prefs.getString("delivered_$kind", null) == date.toString()
             val canCatchUp = canCatchUpToday && kind.isMorning && !handled &&
                 (now.toLocalTime() < start || lateMorningReminder(now.toLocalTime(), start))
-            val next = if (kind == Reminder.SECOND || !handled && (today.isAfter(now) || canCatchUp)) today else today.plusDays(1)
+            val next = if (kind == Reminder.SECOND || kind == Reminder.LUNCH || !handled && (today.isAfter(now) || canCatchUp)) today else today.plusDays(1)
             val nominal = next.toInstant().toEpochMilli()
             intent.putExtra("date", next.toLocalDate().toString()).putExtra("at", nominal)
             val pending = PendingIntent.getBroadcast(context, 500 + kind.ordinal, intent,
@@ -102,8 +104,12 @@ object Reminders {
         val nominal = intent.getLongExtra("at", Long.MIN_VALUE)
         if (nominal == Long.MIN_VALUE || nominal > now.toInstant().toEpochMilli()) return@withLock
         val day = store.days.first().find { it.date == today }
-        val target = if (kind == Reminder.SECOND) day?.takeIf { it.outAt == null }?.let(::secondShiftReminderInstant)
-            else effectiveReminderTime(kind, settings, prefs.getString("time_$kind", null))?.let { date.atTime(it).atZone(zone).toInstant() }
+        val target = when (kind) {
+            Reminder.SECOND -> day?.takeIf { it.outAt == null }?.let(::secondShiftReminderInstant)
+            Reminder.LUNCH -> lunchReminderInstant(date, zone, day?.inAt, now.toInstant())
+            else -> effectiveReminderTime(kind, settings, prefs.getString("time_$kind", null))
+                ?.let { date.atTime(it).atZone(zone).toInstant() }
+        }
         if (target == null || target.toEpochMilli() != nominal) return@withLock
         val scheduled = target.atZone(zone).toLocalTime()
         val holiday = store.holidays.first().find { it.enabled && it.date == today }
@@ -114,7 +120,8 @@ object Reminders {
                 scheduled)) return@withLock
         val late = kind.isMorning && lateMorningReminder(time, starts)
         if (late && prefs.getString("delivered_late_morning", null) == today) return@withLock
-        val text = when {
+        val lunch = if (kind == Reminder.LUNCH) lunchCopy(date) else null
+        val text = lunch?.body ?: when {
             kind == Reminder.HOLIDAY -> holiday?.let { it.greeting.ifBlank { "${it.name} நல்வாழ்த்துகள்!" } } ?: return@withLock
             late -> "Your shift has already started. Punch in if you haven’t yet."
             kind == Reminder.URGENT -> "Your shift starts soon. Remember to punch in."
@@ -130,7 +137,7 @@ object Reminders {
         val pending = PendingIntent.getActivity(context, 10, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val sent = runCatching {
             manager.notify(if (late) 199 else 100 + kind.ordinal, NotificationCompat.Builder(context, channel)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("ON TIME")
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(lunch?.title ?: "ON TIME")
                 .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true).setContentIntent(pending).build())
         }.isSuccess
@@ -146,7 +153,11 @@ object Reminders {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-    internal fun channelFor(kind: Reminder): String = if (kind == Reminder.URGENT) "urgent" else "reminders"
+    internal fun channelFor(kind: Reminder): String = when (kind) {
+        Reminder.URGENT -> "urgent"
+        Reminder.LUNCH -> "lunch"
+        else -> "reminders"
+    }
 
     internal fun channelBlocked(manager: NotificationManager, channel: String): Boolean =
         manager.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE
@@ -155,6 +166,7 @@ object Reminders {
         for ((id, title, importance) in listOf(
             Triple("urgent", "Urgent reminders", NotificationManager.IMPORTANCE_HIGH),
             Triple("reminders", "Attendance reminders", NotificationManager.IMPORTANCE_DEFAULT),
+            Triple("lunch", "Lunch reminder", NotificationManager.IMPORTANCE_DEFAULT),
         )) {
             val channel = NotificationChannel(id, title, importance)
             channel.setSound(
