@@ -37,4 +37,16 @@ class LocalLedgerIsolationTest {
         assertEquals("Account B fixture", reopened.open(context, b).profile.first().name)
         assertTrue(runCatching { reopened.open(context, null).restore(accountA.backup()) }.isFailure)
     }
+    @Test fun seededUpgradePreservesAttendanceAndPendingEdits() = runBlocking(Dispatchers.IO) {
+        val arguments = androidx.test.platform.app.InstrumentationRegistry.getArguments()
+        org.junit.Assume.assumeTrue(arguments.getString("seededUpgrade") == "true")
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val owner = "b86a8e78-fc55-49d2-b309-27bd570c940f"
+        assertTrue(LocalLedgers.open(context, null).days.first().isEmpty())
+        val original = LocalLedgers.open(context, owner)
+        assertEquals("upgrade-fixture", original.days.first().single().id)
+        assertEquals(525, original.days.first().single().workedMinutes)
+        assertEquals("upgrade-pending", original.pending().single().id)
+        assertEquals("Asia/Kolkata", original.settings.first()["timezone"])
+    }
 }

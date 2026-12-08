@@ -75,7 +75,9 @@ android {
     buildTypes {
         debug {
             // A Firebase smoke build needs the Firebase client's registered package.
-            if (!firebaseConfigured) applicationIdSuffix = ".debug"
+            if (!firebaseConfigured && providers.environmentVariable("ONTIME_UPGRADE_FIXTURE").orNull != "true") {
+                applicationIdSuffix = ".debug"
+            }
             buildConfigField("String", "SUPABASE_URL", "\"\"")
             buildConfigField("String", "SUPABASE_ANON_KEY", "\"\"")
         }
