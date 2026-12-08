@@ -23,6 +23,8 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     private val backupStore = BackupStore(db, json, ::validateSettings) { recalculate(it) }
     val days = dao.days()
     internal suspend fun day(date: LocalDate): Day? = dao.day(date.toString())
+    internal suspend fun recentOpenDay(at: Instant): Day? =
+        dao.recentOpenDay(at.minus(Duration.ofHours(24)).toEpochMilli(), at.toEpochMilli())
     val profile = dao.profile().map { it ?: Profile() }
     val settings = dao.settings().map { rows -> rows.associate { it.name to it.value } }
     val calendarHolidays = dao.holidays()
@@ -229,8 +231,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
 
     private suspend fun newDay(date:LocalDate,stamp:Long,v:Map<String,String>):Day {
         // Snapshot the policy that applies to this work date, including the timezone.
-        return Day(date=date.toString(),inAt=stamp,zone=zone(v).id,
-            rules=json.toJson(withCurrentDeparturePolicy(v.withDatedSchedule(date).filterKeys { it in policyKeys }) + mapOf(wholeHourOvertimeKey to "true", elapsedOvertimeKey to "true")),isHoliday=isHoliday(date,v))
+        val rules = withCurrentDeparturePolicy(v.withDatedSchedule(date).filterKeys { it in policyKeys }) +
+            mapOf(wholeHourOvertimeKey to "true", elapsedOvertimeKey to "true",
+                "datedSchedule" to v.holidaySwaps().any { it.isWorkingOverride(date) }.toString())
+        return Day(date=date.toString(),inAt=stamp,zone=zone(v).id,rules=json.toJson(rules),isHoliday=isHoliday(date,v))
     }
     private fun encode(fix:Fix?):String? = fix?.let {
         require(it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 && it.accuracy.isFinite() && it.accuracy>=0)

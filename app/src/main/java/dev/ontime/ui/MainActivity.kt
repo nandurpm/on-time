@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import dev.ontime.cloud.Cloud
 import dev.ontime.data.*
 import dev.ontime.device.AvailableUpdateNotice
@@ -97,6 +98,9 @@ class MainActivity : FragmentActivity() {
         val store = Store.get(this)
         androidx.work.WorkManager.getInstance(this).cancelUniqueWork("on-time-monthly-report")
         Cloud.sync(this)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            dev.ontime.reports.removeExpiredSharedReports(applicationContext)
+        }
         setContent {
             val settings by store.settings.collectAsState(initial = emptyMap())
             OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {

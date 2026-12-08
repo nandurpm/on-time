@@ -74,6 +74,8 @@ interface RecordsDao {
     @Query("SELECT * FROM days ORDER BY date DESC") fun days():Flow<List<Day>>
     @Query("SELECT * FROM days ORDER BY date") suspend fun allDays():List<Day>
     @Query("SELECT * FROM days WHERE date LIKE :prefix || '%' ORDER BY date") suspend fun month(prefix:String):List<Day>
+    @Query("SELECT * FROM days WHERE outAt IS NULL AND inAt BETWEEN :since AND :now ORDER BY inAt DESC LIMIT 1")
+    suspend fun recentOpenDay(since: Long, now: Long): Day?
     @Query("SELECT * FROM days WHERE date=:date") suspend fun day(date:String):Day?
     @Query("SELECT * FROM profiles WHERE key='profile'") fun profile():Flow<Profile?>
     @Query("SELECT * FROM settings") fun settings():Flow<List<Setting>>
