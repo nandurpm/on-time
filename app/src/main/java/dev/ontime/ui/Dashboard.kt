@@ -314,6 +314,12 @@ fun Dashboard(
                 }
             }
         }
+        if (day != null && leaves.any { it.date == day.date && day.hasLeaveConflict(it) }) {
+            Section("Review overlapping leave") {
+                Text("Your punch is saved. Review the overlapping leave before using your attendance totals.")
+                TextButton(onClick = { openHistory(day.date) }) { Text("Review in History") }
+            }
+        }
         ReminderHealthNotice()
         HomeMonthlyCards(today, monthly, days, leaves, settings, clockFormat, recordedIn && !complete)
     }
@@ -337,8 +343,12 @@ private fun HomeMonthlyCards(
     val totals = remember(today, monthly, firstLimit, secondLimit) {
         homeAttendanceTotals(monthly.filter { it.date <= today.toString() }, firstLimit, secondLimit)
     }
-    val cl = remember(today.year, leaves, settings["annualCL"]) {
-        val used = leaves.filter { it.date.startsWith(today.year.toString()) && it.type == "CL" }
+    val cl = remember(today, days, leaves, settings["annualCL"]) {
+        val byDate = days.associateBy { it.date }
+        val used = leaves.filter {
+            it.date.startsWith(today.year.toString()) && it.date <= today.toString() && it.type == "CL" &&
+                byDate[it.date]?.hasLeaveConflict(it) != true
+        }
             .sumOf { it.halfDays } / 2.0
         (settings["annualCL"]?.toDoubleOrNull() ?: 15.0) - used
     }

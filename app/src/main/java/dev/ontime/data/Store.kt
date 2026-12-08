@@ -20,8 +20,9 @@ import java.time.*
 class Store internal constructor(private val db:LocalDb, private val clock:Clock = Clock.systemUTC()) {
     private val dao = db.records()
     private val json:Gson = GsonBuilder().serializeNulls().create()
-    private val backupStore = BackupStore(db, json) { recalculate(it) }
+    private val backupStore = BackupStore(db, json, ::validateSettings) { recalculate(it) }
     val days = dao.days()
+    internal suspend fun day(date: LocalDate): Day? = dao.day(date.toString())
     val profile = dao.profile().map { it ?: Profile() }
     val settings = dao.settings().map { rows -> rows.associate { it.name to it.value } }
     val calendarHolidays = dao.holidays()
@@ -96,14 +97,21 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     }
     private suspend fun validateSetting(key: String, value: String) {
         require(key.isNotBlank() && key.length <= 100 && value.length <= 2048)
-        val next = config() + (key to value)
+        validateSettings(config() + (key to value))
+    }
+
+    private fun validateSettings(next: Map<String, String>) {
+        require(next.all { (key, value) -> key.isNotBlank() && key.length <= 100 && value.length <= 2048 })
         zone(next)
-        policy(next, LocalDate.of(2026, 1, 2))
-        policy(next, LocalDate.of(2026, 1, 3))
-        if (key == HOLIDAY_SWAPS_KEY) require(encodeHolidaySwaps(decodeHolidaySwaps(value)) == value)
-        if (key == "annualCL") require(value.toDouble().let { it.isFinite() && it >= 0 })
-        if (key == "coffExpiryDays") require(value.isEmpty() || value.toLong() in 1..36500)
-        if (key == "coffMinutesPerDay") require(value.isEmpty() || value.toInt() > 0)
+        for (date in listOf(LocalDate.of(2026, 1, 2), LocalDate.of(2026, 1, 3))) {
+            val schedule = policy(next, date)
+            require(schedule.start < schedule.end(date)) { "Shift end must be after shift start." }
+            require(schedule.latestStart >= schedule.start) { "Last Punch In must be at or after shift start." }
+        }
+        next[HOLIDAY_SWAPS_KEY]?.let { require(encodeHolidaySwaps(decodeHolidaySwaps(it)) == it) }
+        next["annualCL"]?.let { require(it.toDouble().let { days -> days.isFinite() && days >= 0 }) }
+        next["coffExpiryDays"]?.let { require(it.isEmpty() || it.toLong() in 1..36500) }
+        next["coffMinutesPerDay"]?.let { require(it.isEmpty() || it.toInt() > 0) }
     }
 
     suspend fun setting(key: String, value: String) = db.withTransaction {
@@ -124,14 +132,25 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         }
     }
 
-    internal suspend fun saveHolidaySwap(swap: HolidaySwap) = db.withTransaction {
+    internal suspend fun saveHolidaySwap(swap: HolidaySwap, original: HolidaySwap? = null) = db.withTransaction {
         val values = config()
         val swaps = values.holidaySwaps()
-        val updated = swaps + swap
+        if (original != null) require(original in swaps) { "This swap changed. Reopen it before editing." }
+        val updated = swaps.filterNot { it == original } + swap
         val encoded = encodeHolidaySwaps(updated)
-        checkUnrecordedSwapDates(swap.affected, values)
-        require(swap.holiday.dayOfWeek.value in values.scheduledWorkdays()) {
-            "Choose a normally scheduled workday as the replacement holiday."
+        val changed = (original?.affected.orEmpty() + swap.affected).filter { date ->
+            (original?.isWorkingOverride(date) == true) != swap.isWorkingOverride(date) ||
+                (original?.holiday == date) != (swap.holiday == date)
+        }.toSet()
+        if (changed.isEmpty()) return@withTransaction
+        checkUnrecordedSwapDates(changed, values)
+        if (original?.holiday != swap.holiday) {
+            require(swap.holiday.dayOfWeek.value in values.scheduledWorkdays()) {
+                "Choose a normally scheduled workday as the replacement holiday."
+            }
+            require(dao.holiday(swap.holiday.toString())?.enabled != true) {
+                "Choose a replacement date that is not already a holiday."
+            }
         }
         setting(HOLIDAY_SWAPS_KEY, encoded)
     }
@@ -219,6 +238,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val date=workDate?.let(LocalDate::parse) ?: at(now,zone(config())).toLocalDate()
         val row=requireNotNull(dao.day(date.toString())) { "Record Punch In first." }
         require(row.outAt==null) { "Punch Out already recorded." }
+        require(now > requireNotNull(row.inAt)) { "Punch Out must follow Punch In." }
         require(permissionMinutes in setOf(0,60,120))
         // Upgrade an existing open record when recording its first departure, keeping its saved shift.
         val previousRules:Map<String,String> = json.fromJson(row.rules,settingsType)
@@ -309,7 +329,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         }
     }
 
-    suspend fun correct(date:String,inAt:Long,outAt:Long?,reason:String,extraWork:String?=null) = db.withTransaction {
+    suspend fun correct(
+        date: String, inAt: Long, outAt: Long?, reason: String, extraWork: String? = null,
+        shift: PunchShift? = null,
+    ) = db.withTransaction {
         val v=config()
         val now=clock.millis()
         val today=at(now,zone(v)).toLocalDate()
@@ -333,13 +356,41 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(if (offDay) classification in setOf("OT", "C-OFF") else classification.isEmpty()) {
             "Choose OT or C-OFF for this extra workday."
         }
-        require(old == null || old.inAt != inAt || old.outAt != outAt || old.extraWork != classification) {
+        val cutoff = punchInCutoff(policy(baseRules, day).latestStart)
+        val arrival = at(inAt, punchZone).toLocalTime()
+        val choiceRequired = !offDay && requiresShiftChoice(arrival, cutoff)
+        val updatedShift = when {
+            offDay -> {
+                require(shift == null) { "Choose OT or C-OFF for this extra workday." }
+                null
+            }
+            old?.inAt == inAt && shift == null -> null
+            else -> {
+                require(!isAfterPunchInCutoff(arrival, cutoff)) { "Normal Punch In closes at $cutoff." }
+                val saved = baseRules["punchShift"]?.let(PunchShift::valueOf)
+                if (choiceRequired) {
+                    requireNotNull((shift ?: saved)?.takeUnless { it == PunchShift.REGULAR }) {
+                        "Choose Half Day or Second Shift for this correction."
+                    }
+                } else {
+                    require(shift == null || shift == PunchShift.REGULAR) { "This arrival uses the regular shift." }
+                    PunchShift.REGULAR
+                }
+            }
+        }
+        val priorRules = baseRules
+        var rules = if (old != null && old.outAt == null && outAt != null) withCurrentDeparturePolicy(priorRules) else priorRules
+        if (updatedShift != null) {
+            rules = rules + ("punchShift" to updatedShift.name)
+            rules = if (updatedShift == PunchShift.SECOND_SHIFT &&
+                (shift != null && baseRules["punchShift"] != updatedShift.name || baseRules[SCHEDULED_SECOND_SHIFT] == "true")
+            ) rules + (SCHEDULED_SECOND_SHIFT to "true") else rules - SCHEDULED_SECOND_SHIFT
+        }
+        require(old == null || old.inAt != inAt || old.outAt != outAt ||
+            old.extraWork != classification || rules != priorRules) {
             "Punch times and classification are unchanged."
         }
-        // A correction that supplies the first departure also closes an open record under the new rule.
-        val priorRules = baseRules
-        val rules=if(old != null && old.outAt == null && outAt != null) withCurrentDeparturePolicy(priorRules) else priorRules
-        val row=base.copy(inAt=inAt,outAt=outAt,extraWork=classification,rules=if(rules===priorRules) base.rules else json.toJson(rules),
+        val row=base.copy(inAt=inAt,outAt=outAt,extraWork=classification,rules=if(rules==priorRules) base.rules else json.toJson(rules),
             inLocation=if(old?.inAt==inAt) old.inLocation else null,
             outLocation=if(old?.outAt==outAt) old?.outLocation else null)
         dao.put(row)
@@ -390,18 +441,17 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     suspend fun bindAccount(userId:String) = db.withTransaction {
         require(userId.isNotBlank())
         val owner=boundAccount()
-        require(owner==null || owner==userId) { "This local database belongs to another account." }
+        require(owner==null || owner==userId) { "This device retains attendance for a different account. Sign in with the original account." }
         dao.put(Meta("owner",userId))
     }
-    suspend fun unlinkAccount() = db.withTransaction {
+    suspend fun detachDeletedAccount() = db.withTransaction {
         for (event in dao.allEvents()) {
             dao.put(ArchivedEdit(event.id, event.stream, event.kind, event.key, event.payload,
-                clock.millis(), event.error ?: "Account unlinked"))
+                clock.millis(), event.error ?: "Cloud account deleted"))
             dao.remove(event.id)
         }
         dao.clearConflicts()
         dao.clearRevisions()
-        dao.clearOwner()
     }
 
     suspend fun quarantineRemote(kind: String, key: String, payload: String, revision: Long) {

@@ -98,7 +98,7 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     val includesUnfinishedToday = scheduled.any { it.date == today && it.day?.outAt == null && it.leave?.halfDays != 2 }
     val leaveConflicts = rows.count { it.leaveConflict }
     val earned = rows.sumOf { (it.day?.coffHalfDays ?: 0) / 2.0 }
-    fun leaveDays(kind: String) = rows.filter { it.leave?.type == kind }.sumOf { it.leave!!.halfDays / 2.0 }
+    fun leaveDays(kind: String) = rows.filter { it.leave?.type == kind && !it.leaveConflict }.sumOf { it.leave!!.halfDays / 2.0 }
     val full = rows.count { it.units == 1.0 }
     val half = rows.count { it.units == 0.5 }
     val overtime = rows.sumOf { it.day?.otMinutes ?: 0 }
@@ -124,7 +124,10 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
         else -> "Period ended"
     }
     val missingPunchOuts = elapsed.count { it.date < today && it.day?.inAt != null && it.day.outAt == null }
-    val clRemaining = ledger.annualCL - ledger.leave.filter { it.type == "CL" && it.date >= "${start.year}-01-01" && it.date <= asOf.toString() }.sumOf { it.halfDays / 2.0 }
+    val clRemaining = ledger.annualCL - ledger.leave.filter {
+        it.type == "CL" && it.date >= "${start.year}-01-01" && it.date <= asOf.toString() &&
+            byDate[it.date]?.hasLeaveConflict(it) != true
+    }.sumOf { it.halfDays / 2.0 }
     val coffRemaining = runCatching { compOffRemaining(asOf, ledger.days, ledger.leave) }.getOrNull()
     val audit = ledger.corrections.filter { it.date >= start.toString() && it.date <= end.toString() }
     val formula = "Attendance = credited days / scheduled days through ${asOf} × 100. Full day = 1, half day = 0.5. " +
@@ -181,7 +184,8 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
             }),
         REPORT_LEAVE to (listOf(listOf("Work date", "Leave type", "Leave (days)", "Permission (min)")) +
             rows.filter { it.leave != null || (it.day?.permissionMinutes ?: 0) > 0 }.map {
-                listOf(it.date.toString(), it.leave?.type?.let(::leaveLabel).orEmpty(),
+                val label = it.leave?.type?.let(::leaveLabel).orEmpty()
+                listOf(it.date.toString(), if (it.leaveConflict) "$label (review overlap)" else label,
                     (it.leave?.halfDays ?: 0) / 2.0, it.day?.permissionMinutes ?: 0)
             }),
         REPORT_EXTRA to (listOf(listOf("Work date", "Classification", "Overtime (min)", "C-OFF earned (days)", "C-OFF used (days)")) +
@@ -192,7 +196,8 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
                     else -> it.day?.extraWork.orEmpty()
                 }
                 listOf(it.date.toString(), classification, it.day?.otMinutes ?: 0,
-                    (it.day?.coffHalfDays ?: 0) / 2.0, if (it.leave?.type == "C-OFF") it.leave.halfDays / 2.0 else 0.0)
+                    (it.day?.coffHalfDays ?: 0) / 2.0,
+                    if (it.leave?.type == "C-OFF" && !it.leaveConflict) it.leave.halfDays / 2.0 else 0.0)
             }),
         REPORT_CORRECTIONS to (listOf(listOf("Work date", "Modified at", "Original in", "Original out", "Corrected in", "Corrected out", "Reason")) +
             audit.map { listOf(it.date, Instant.ofEpochMilli(it.at).atZone(ledger.zone).toLocalDateTime().toString(),

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 internal class BackupStore(
     private val db: LocalDb,
     private val json: Gson,
+    private val validateSettings: (Map<String, String>) -> Unit,
     private val recalculate: suspend (LocalDate) -> Unit,
 ) {
     private val dao = db.records()
@@ -25,6 +26,12 @@ internal class BackupStore(
         require(dao.allDays().isEmpty() && dao.profile().first()==null && dao.allLeaves().isEmpty() &&
             dao.settingsNow().isEmpty() && dao.allEvents().isEmpty() && dao.revisions().isEmpty() &&
             dao.corrections().first().isEmpty() && dao.meta("owner")==null) { "Restore requires a fresh local database." }
+        val settings = snapshot.settings.associate { it.name to it.value }
+        require(settings.size == snapshot.settings.size) { "Backup contains duplicate settings." }
+        validateSettings(settings)
+        require(snapshot.days.distinctBy { it.date }.size == snapshot.days.size) { "Backup contains duplicate attendance dates." }
+        require(snapshot.holidays.distinctBy { it.date }.size == snapshot.holidays.size) { "Backup contains duplicate holidays." }
+        require(snapshot.leave.distinctBy { it.date }.size == snapshot.leave.size) { "Backup contains duplicate leave dates." }
         snapshot.punchEvents.orEmpty().forEach { dao.insertEvent(it) }
         snapshot.days.forEach { require(it.inAt!=null); LocalDate.parse(it.date); dao.put(it) }
         snapshot.profile?.let { require(it.key=="profile"); dao.put(it) }

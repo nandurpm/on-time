@@ -73,6 +73,12 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // A Firebase smoke build needs the Firebase client's registered package.
+            if (!firebaseConfigured) applicationIdSuffix = ".debug"
+            buildConfigField("String", "SUPABASE_URL", "\"\"")
+            buildConfigField("String", "SUPABASE_ANON_KEY", "\"\"")
+        }
         release {
             signingConfig = signingConfigs.findByName("production")
             isMinifyEnabled = true

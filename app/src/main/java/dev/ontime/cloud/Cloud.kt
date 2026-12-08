@@ -30,7 +30,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-private const val CALLBACK = "dev.ontime://auth/callback"
+private val CALLBACK = "${BuildConfig.APPLICATION_ID}://auth/callback"
 private const val KEY = "ontime.cloud.v1"
 private fun prefs(c: Context) = c.getSharedPreferences("cloud_state", Context.MODE_PRIVATE)
 private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
@@ -225,7 +225,7 @@ object Cloud {
         }
 
     internal suspend fun callback(c: Context, uri: Uri) = lock.withLock {
-        require(uri.scheme=="dev.ontime" && uri.host=="auth" && uri.path=="/callback") { "Invalid sign-in redirect" }
+        require(uri.scheme==BuildConfig.APPLICATION_ID && uri.host=="auth" && uri.path=="/callback") { "Invalid sign-in redirect" }
         val code = requireNotNull(uri.getQueryParameter("code")) { "GitHub sign-in was cancelled or rejected." }
         val verifier = requireNotNull(Vault.get(c,"pkce")) { "Start GitHub sign-in again." }
         require(System.currentTimeMillis()-prefs(c).getLong("pkce_at",0) in 0..600000L) { "Sign-in expired. Try again." }
@@ -272,21 +272,13 @@ object Cloud {
             describe(c,if(revoked) "Signed out · local records retained" else "Signed out locally · remote logout unavailable")
         } }
     }
-    suspend fun unlinkLocal(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
-        require(email(context) == null) { "Sign out before unlinking this device." }
-        Store.get(context).unlinkAccount()
-        prefs(context).edit().clear().commit()
-        resetProfilePhoto(context)
-        describe(context, "Device unlinked · local records retained")
-    } }
-
     fun lastSynced(context: Context): Long = prefs(context).getLong("last_synced", 0)
 
     suspend fun deleteAccount(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
         val token = requireNotNull(access(context)) { "Sign in to delete your cloud account." }
         request("/rest/v1/rpc/ontime_delete_account",token,JSONObject())
         withContext(NonCancellable) {
-            Store.get(context).unlinkAccount()
+            Store.get(context).detachDeletedAccount()
             prefs(context).edit().clear().commit()
             resetProfilePhoto(context)
             WorkManager.getInstance(context).cancelUniqueWork("ontime-periodic")
@@ -393,6 +385,7 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                             e !is IllegalStateException && e !is java.time.DateTimeException &&
                             e !is com.google.gson.JsonParseException && e !is NullPointerException)) throw e
                         store.quarantineRemote(kind, key, payload, revision)
+                        conflict = true
                     }
                     return revision
                 }
@@ -421,9 +414,12 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                     prefs(c).edit().putBoolean("day_void_history_checked", true).commit()
                 }
                 if (cursor != previousCursor || !caughtUpBefore) dev.ontime.device.Reminders.schedule(c)
-                prefs(c).edit().putLong("last_synced",System.currentTimeMillis()).apply()
-                if (conflict || store.conflicts.first().isNotEmpty() || store.blockedCount.first() > 0) Cloud.describe(c,"Sync completed · edits need attention")
-                else {
+                val quarantined = store.archived.first().any { it.issue == "Invalid cloud record skipped" }
+                if (conflict || quarantined || store.conflicts.first().isNotEmpty() || store.blockedCount.first() > 0) {
+                    Cloud.describe(c, if (quarantined) "Sync needs attention · archived cloud records require review"
+                        else "Sync completed · edits need attention")
+                } else {
+                    prefs(c).edit().putLong("last_synced", System.currentTimeMillis()).apply()
                     Cloud.describe(c,"Synced · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
                 }
                 Result.success()
