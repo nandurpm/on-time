@@ -135,15 +135,16 @@ object Reminders {
     internal suspend fun deliver(
         context: Context,
         intent: Intent,
-        store: Store = Store.get(context),
+        store: Store? = null,
         clock: Clock = Clock.systemUTC(),
     ) = lock.withLock {
+        val records = store ?: Store.get(context)
         val kind = Reminder.values().find { it.name == intent.getStringExtra("kind") } ?: return@withLock
         val prefs = DevicePrefs(context).prefs
         if (!prefs.getBoolean("enabled_$kind", kind.defaultEnabled)) return@withLock
-        val settings = store.settings.first()
+        val settings = records.settings.first()
         val requestedDate = intent.getStringExtra("date")?.let(LocalDate::parse) ?: return@withLock
-        val day = store.day(requestedDate)
+        val day = records.day(requestedDate)
         val savedTarget = savedDepartureTarget(kind, day, settings, prefs.getString("time_$kind", null))
         val zone = ZoneId.of(day?.zone?.takeIf { savedTarget != null } ?: settings["timezone"] ?: "Asia/Kolkata")
         val now = clock.instant().atZone(zone)
@@ -162,7 +163,7 @@ object Reminders {
         if (target == null || target.toEpochMilli() != nominal) return@withLock
         if (savedTarget != null && now.toInstant().isAfter(target.plusSeconds(3600))) return@withLock
         val scheduled = target.atZone(zone).toLocalTime()
-        val holiday = store.holidays.first().find { it.enabled && it.date == today }
+        val holiday = records.holidays.first().find { it.enabled && it.date == today }
         val starts = shiftStart(settings.withDatedSchedule(date), date.dayOfWeek)
         val time = now.toLocalTime()
         if (savedTarget == null && !shouldNotify(kind, date.dayOfWeek, date.dayOfWeek.value in workingDays(settings.withDatedSchedule(date)), holiday != null,

@@ -95,19 +95,27 @@ class MainActivity : FragmentActivity() {
         consumeShortcut(intent)
         UpdateAlerts.schedule(this)
         dev.ontime.device.HolidayReviewWorker.schedule(this)
-        val store = Store.get(this)
         androidx.work.WorkManager.getInstance(this).cancelUniqueWork("on-time-monthly-report")
         Cloud.sync(this)
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             dev.ontime.reports.removeExpiredSharedReports(applicationContext)
         }
         setContent {
-            val settings by store.settings.collectAsState(initial = emptyMap())
-            OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {
-                val background = Paper.toArgb()
-                val lightBars = Paper.luminance() > .5f
-                SideEffect { applyWindowColors(background, lightBars) }
-                App(this, store, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
+            val generation by Cloud.localLedgerSession.collectAsState()
+            key(generation) {
+                val store by produceState<Store?>(null) { value = Store.get(this@MainActivity) }
+                val selected = store
+                if (selected == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                } else {
+                    val settings by selected.settings.collectAsState(initial = emptyMap())
+                    OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {
+                        val background = Paper.toArgb()
+                        val lightBars = Paper.luminance() > .5f
+                        SideEffect { applyWindowColors(background, lightBars) }
+                        App(this, selected, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
+                    }
+                }
             }
         }
     }

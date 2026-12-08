@@ -11,13 +11,16 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import dev.ontime.domain.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import java.time.*
 
 /** A database transaction covers every record edit and its durable outbox entry. */
-class Store internal constructor(private val db:LocalDb, private val clock:Clock = Clock.systemUTC()) {
+class Store internal constructor(private val db:LocalDb, private val clock:Clock = Clock.systemUTC(),
+    internal val databaseName: String? = null) {
     private val dao = db.records()
     private val json:Gson = GsonBuilder().serializeNulls().create()
     private val backupStore = BackupStore(db, json, ::validateSettings) { recalculate(it) }
@@ -714,16 +717,18 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         private val policyKeys=setOf("weekdayStart","saturdayStart","weekdayEnd","saturdayEnd","weekdayEarly","saturdayEarly",
             "firstGraceMinutes","secondGraceMinutes","firstLimit","secondLimit","latestStart","secondShiftStart","secondShiftEnd",
             "secondShiftEnabled","saturdayOtStart","saturdayOtMinimum","weekdayOtMinimum","breakMinutes","workingDays","coffMinutesPerDay","coffExpiryDays")
-        @Volatile private var instance:Store?=null
-        fun get(context:Context):Store = instance ?: synchronized(this) {
-            instance ?: Store(Room.databaseBuilder(context.applicationContext,LocalDb::class.java,"on-time.db")
+        internal suspend fun get(context: Context): Store = withContext(Dispatchers.IO) {
+            LocalLedgers.open(context, dev.ontime.cloud.Cloud.localAccountId(context))
+        }
+
+        internal fun openDatabase(context: Context, filename: String): Store = Store(Room.databaseBuilder(context.applicationContext,LocalDb::class.java,filename)
                 .addCallback(object:RoomDatabase.Callback() {
                     override fun onCreate(db:SupportSQLiteDatabase) {
                         retainedCalendar.forEach { db.execSQL("INSERT INTO holidays(date,name,greeting,enabled) VALUES(?,?,?,?)",
                             arrayOf<Any>(it.date,it.name,it.greeting,if(it.enabled) 1 else 0)) }
                     }
-                }).build()).also { instance=it }
-        }
+                }).build(), databaseName = filename)
+
     }
 }
 

@@ -40,7 +40,7 @@ private fun Toggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-fun DeviceSettings(section: String) {
+internal fun DeviceSettings(section: String, store: dev.ontime.data.Store) {
     val context = LocalContext.current
     val prefs = remember { DevicePrefs(context) }
     var gps by remember { mutableStateOf(prefs.gps) }
@@ -60,7 +60,7 @@ fun DeviceSettings(section: String) {
         Text("Captured coordinates are included in backups and synced to your cloud account when connected.",
             style = MaterialTheme.typography.bodySmall, color = Muted)
         }
-        if (section == "reminders") V7ReminderControls()
+        if (section == "reminders") V7ReminderControls(store)
         if (section == "updates") UpdateControl()
     }
 }

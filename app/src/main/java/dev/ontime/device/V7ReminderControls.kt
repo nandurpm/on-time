@@ -86,10 +86,9 @@ private fun reminderDescription(kind: Reminder): String = when (kind) {
 }
 
 @Composable
-internal fun V7ReminderControls() {
+internal fun V7ReminderControls(store: Store) {
     val context = LocalContext.current
     val preferences = remember(context) { DevicePrefs(context).prefs }
-    val store = remember(context) { Store.get(context) }
     val settings by store.settings.collectAsState(initial = emptyMap())
     val days by store.days.collectAsState(initial = emptyList())
     val lifecycle = remember(context) {

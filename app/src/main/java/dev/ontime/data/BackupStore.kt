@@ -23,9 +23,16 @@ internal class BackupStore(
         require(backup.length <= MAX_BACKUP_CHARS) { "Backup exceeds the restore size limit." }
         val snapshot=requireNotNull(json.fromJson(backup,Snapshot::class.java))
         require(snapshot.version==1) { "Unsupported backup format." }
+        val owner = dao.meta("owner")
+        val backupOwner = snapshot.meta.singleOrNull()?.takeIf { it.name == "owner" }?.value
+        require(snapshot.meta.isEmpty() || backupOwner != null) { "Invalid backup owner." }
+        require(backupOwner == owner) {
+            if (backupOwner == null) "Restore this local backup from the signed-out profile."
+            else "Sign in to the account that created this backup before restoring it."
+        }
         require(dao.allDays().isEmpty() && dao.profile().first()==null && dao.allLeaves().isEmpty() &&
             dao.settingsNow().isEmpty() && dao.allEvents().isEmpty() && dao.revisions().isEmpty() &&
-            dao.corrections().first().isEmpty() && dao.meta("owner")==null) { "Restore requires a fresh local database." }
+            dao.corrections().first().isEmpty() ) { "Restore requires a fresh local database." }
         val settings = snapshot.settings.associate { it.name to it.value }
         require(settings.size == snapshot.settings.size) { "Backup contains duplicate settings." }
         validateSettings(settings)
