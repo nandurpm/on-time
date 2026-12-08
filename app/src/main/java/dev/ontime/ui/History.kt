@@ -214,10 +214,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 BrandHeader()
                 ScreenHeading("History", if (entryDetails) "Entry details" else "Track your working days")
                 val monthRows = dates.mapNotNull { byDate[it.toString()] }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MetricTile("Present", monthRows.count { it.status == "FULL_DAY" }.toString(), Green, Modifier.weight(1f))
-                    MetricTile("Late", monthRows.count { it.late }.toString(), Orange, Modifier.weight(1f))
-                    MetricTile("Leave", dates.count { it.toString() in leaveMap }.toString(), Blue, Modifier.weight(1f))
+                if (!entryDetails) {
+                    AttendanceBreakdownPanel(monthRows, today, leaveDays = dates.count { it.toString() in leaveMap })
                 }
                 if (entryDetails) TextButton(onClick = { entryDetails = false }) { Text("Back to entries") }
                 else {

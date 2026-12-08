@@ -233,6 +233,7 @@ fun ProfileScreen(
                                     style = MaterialTheme.typography.bodySmall, color = Muted)
                                 val calendarToday = LocalDate.now(runCatching { ZoneId.of(settings["timezone"] ?: "Asia/Kolkata") }
                                     .getOrDefault(ZoneId.of("Asia/Kolkata")))
+                                WorkCalendarOverview(settings, calendarHolidays, calendarToday)
                                 HolidaySwapControls(store, settings, calendarToday, run)
                                 val reviewYear = if (calendarToday.monthValue >= 10) calendarToday.year + 1 else calendarToday.year
                                 if (needsHolidayReview(reviewYear, holidays)) {
