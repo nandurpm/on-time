@@ -350,11 +350,21 @@ class StoreTest {
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
     }
 
-    @Test fun unrecordedHolidaySwapCanBeRemovedWithoutRemovingAnExistingHoliday() = runBlocking {
+    @Test fun existingHolidayCannotBeUsedAsAReplacementDay() = runBlocking {
         val sunday = LocalDate.parse("2026-12-06")
         val holiday = LocalDate.parse("2026-12-09")
         store.setHoliday(holiday.toString(), "Existing holiday")
+        val result = runCatching {
+            store.saveHolidaySwap(dev.ontime.domain.HolidaySwap(sunday, holiday, extendSaturday = false))
+        }
+        Assert.assertEquals("Choose a replacement date that is not already a holiday.", result.exceptionOrNull()?.message)
+    }
+
+    @Test fun unrecordedHolidaySwapCanBeRemovedWithoutRemovingAnExistingHoliday() = runBlocking {
+        val sunday = LocalDate.parse("2026-12-06")
+        val holiday = LocalDate.parse("2026-12-09")
         store.saveHolidaySwap(dev.ontime.domain.HolidaySwap(sunday, holiday, extendSaturday = false))
+        store.setHoliday(holiday.toString(), "Existing holiday")
         store.removeHolidaySwap(sunday)
         Assert.assertTrue(store.holidays.first().any { it.date == holiday.toString() && it.name == "Existing holiday" && it.enabled })
         current = LocalDateTime.parse("2026-12-06T08:15")
