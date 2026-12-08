@@ -311,7 +311,7 @@ fun ProfileScreen(
                                         android.net.Uri.parse("https://github.com/nandurpm/on-time/issues")))
                                 }
                             }) { Text("Open GitHub issues") }
-                            "Welcome information" -> WelcomeScreen(onContinue = { section = "" })
+                            "Welcome information" -> WelcomeContent(actionLabel = "Done", onContinue = { section = "" })
                             "About ON TIME" -> {
                                 Text("ON TIME · ${dev.ontime.BuildConfig.VERSION_NAME}")
                                 Text("Personal attendance and punch tracker", color = Muted)
