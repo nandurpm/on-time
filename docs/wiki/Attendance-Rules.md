@@ -47,3 +47,18 @@ This does not change the schedule, attendance calculation, or break deductions.
 The Lunch reminder switch and Android notification permission must be on.
 Android can delay delivery if exact alarms are unavailable. To avoid stale
 notifications, ON TIME stops trying once 15 minutes have passed.
+
+## One-off holiday swaps
+
+In **Profile → Work Calendar → Add holiday swap**, choose a working Sunday and
+the normally scheduled date that becomes a company holiday. The selected
+Sunday is a regular 8:15 AM–3:30 PM shift, not OT or C-OFF within those hours.
+The replacement date does not deduct personal leave. The optional checkbox
+extends only the preceding Saturday to 5:00 PM and moves its OT threshold to
+5:00 PM. Other weekends keep the normal weekly schedule.
+
+Save the swap before punching or recording leave on any affected date.
+The app does not add, remove or recalculate past punches when you save or
+remove a swap. A previously configured holiday remains in the calendar when
+a swap is removed. The 12:55 PM lunch reminder stays English on a punched
+Sunday and Tamil on other punched days.

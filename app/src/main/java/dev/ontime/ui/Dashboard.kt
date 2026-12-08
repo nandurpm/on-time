@@ -1,5 +1,6 @@
 package dev.ontime.ui
 
+import dev.ontime.domain.withDatedSchedule
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -85,8 +86,9 @@ fun Dashboard(
     val holiday = holidays.find { it.date == today.toString() && it.enabled }
     val saturday = today.dayOfWeek == DayOfWeek.SATURDAY
     val storedRules = remember(day?.rules) { day?.let { org.json.JSONObject(it.rules) } }
+    val datedSettings = remember(settings, today) { settings.withDatedSchedule(today) }
     fun rule(key: String, fallback: String) =
-        if (storedRules != null) storedRules.optString(key, fallback) else settings[key] ?: fallback
+        if (storedRules != null) storedRules.optString(key, fallback) else datedSettings[key] ?: fallback
     val workdays = rule("workingDays", "1,2,3,4,5,6").split(",").map(String::trim)
     val off = (day?.isHoliday ?: (holiday != null)) || today.dayOfWeek.value.toString() !in workdays
     val start = rule(if (saturday) "saturdayStart" else "weekdayStart", "08:15")
