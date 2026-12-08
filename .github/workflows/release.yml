@@ -231,7 +231,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     permissions:
-      contents: write
+      contents: read
     env:
       RELEASE_TAG: ${{ needs.build.outputs.tag }}
       EXPECTED_VERSION_CODE: ${{ needs.build.outputs.version_code }}

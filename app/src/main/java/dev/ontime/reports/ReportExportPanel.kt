@@ -41,9 +41,14 @@ internal fun ReportExportPanel(report: PeriodReport) {
     var savedExcel by rememberSaveable(period) { mutableStateOf<Uri?>(null) }
 
     fun save(uri: Uri?, format: Format) {
-        val selected = pendingReport ?: report
+        val selected = pendingReport
         pendingReport = null
         if (uri == null) return
+        if (selected == null) {
+            problem = true
+            message = "The original report is no longer open. Choose the period again before saving."
+            return
+        }
         progress = "Saving ${format.displayName}…"
         scope.launch {
             try {

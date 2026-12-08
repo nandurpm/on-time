@@ -72,7 +72,6 @@ fun ProfileScreen(
     var section by rememberSaveable { mutableStateOf("") }
     var edit by remember { mutableStateOf<PolicyField?>(null) }
     var addHoliday by remember { mutableStateOf(false) }
-    var unlink by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var holidayDate by remember { mutableStateOf("") }
     var holidayName by remember { mutableStateOf("") }
@@ -372,7 +371,6 @@ fun ProfileScreen(
                                 }
                                 if (email == null) {
                                     SignInForm(activity) {}
-                                    TextButton(onClick = { unlink = true }) { Text("Unlink local profile") }
                                 } else {
                                     Button(
                                         onClick = { run("Sync requested") { Cloud.sync(activity) } }
@@ -541,17 +539,6 @@ fun ProfileScreen(
             )
         }
     }
-    if (unlink) AlertDialog(
-        onDismissRequest = { unlink = false },
-        title = { Text("Unlink local profile?") },
-        text = { Text("Attendance remains on this device. Pending edits are archived and will stop syncing to the previous account.") },
-        confirmButton = {
-            TextButton(onClick = {
-                run("Local profile unlinked") { Cloud.unlinkLocal(activity); unlink = false }
-            }) { Text("Unlink") }
-        },
-        dismissButton = { TextButton(onClick = { unlink = false }) { Text("Cancel") } },
-    )
     if (delete)
         AlertDialog(
             onDismissRequest = { delete = false },

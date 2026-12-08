@@ -1,5 +1,8 @@
 package dev.ontime.ui
 
+import dev.ontime.domain.PunchShift
+import dev.ontime.domain.punchInCutoff
+import dev.ontime.domain.requiresShiftChoice
 import dev.ontime.domain.withDatedSchedule
 import android.app.TimePickerDialog
 import androidx.compose.foundation.background
@@ -552,6 +555,14 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         var end by remember(selected) { mutableStateOf(baseline?.outAt) }
         val offDay = !workdayForLeave
         var extraWork by remember(selected) { mutableStateOf(rec?.extraWork.orEmpty()) }
+        val savedShift = savedRules?.optString("punchShift")?.let { name ->
+            PunchShift.entries.firstOrNull { it.name == name }
+        }
+        var correctedShift by remember(selected) { mutableStateOf(savedShift?.takeUnless { it == PunchShift.REGULAR }) }
+        val cutoff = punchInCutoff(shiftTime("latestStart", defaults.latestStart))
+        val needsShift = !offDay && arrival != baseline?.inAt && arrival?.let {
+            requiresShiftChoice(Instant.ofEpochMilli(it).atZone(recordZone).toLocalTime(), cutoff)
+        } == true
         var nextDay by remember(selected) { mutableStateOf(rec?.outAt?.let {
             Instant.ofEpochMilli(it).atZone(recordZone).toLocalDate() > chosen
         } ?: false) }
@@ -586,6 +597,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             outTime != null && outTime <= inTime -> "Punch Out must be after Punch In."
             rec != null && rec.inAt == inTime && rec.outAt == outTime && rec.extraWork == extraWork && validationRequested -> "Change a punch time or classification."
             offDay && extraWork.isEmpty() -> "Choose OT or C-OFF."
+            needsShift && correctedShift == null -> "Choose Half Day or Second Shift."
             reason.trim().length > 2000 -> "Use 2000 characters or fewer for the reason."
             reason.isBlank() && validationRequested -> "Enter a reason for the correction."
             else -> ""
@@ -609,6 +621,12 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     if (offDay) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("OT", "C-OFF").forEach { option ->
                             FilterChip(extraWork == option, { extraWork = option }, { Text(option) })
+                        }
+                    }
+                    if (needsShift) {
+                        Text("Attendance for the corrected arrival")
+                        listOf(PunchShift.HALF_DAY to "Half Day", PunchShift.SECOND_SHIFT to "Second Shift").forEach { (shift, label) ->
+                            FilterChip(correctedShift == shift, { correctedShift = shift }, { Text(label) })
                         }
                     }
                     if (outTime != null) TextButton(onClick = { end = null; selectionError = "" }) {
@@ -637,7 +655,8 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                         if (error.isBlank() && inTime != null && reason.isNotBlank() &&
                             (rec == null || rec.inAt != inTime || rec.outAt != outTime || rec.extraWork != extraWork)) {
                             run("Correction saved") {
-                                store.correct(selected, inTime, outTime, reason.trim(), extraWork.takeIf { offDay })
+                                store.correct(selected, inTime, outTime, reason.trim(), extraWork.takeIf { offDay },
+                                    correctedShift.takeIf { needsShift })
                                 dev.ontime.device.Reminders.schedule(context)
                                 dialog = ""
                             }

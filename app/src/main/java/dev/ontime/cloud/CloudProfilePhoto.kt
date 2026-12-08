@@ -64,7 +64,7 @@ internal object CloudProfilePhoto {
             http.setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
             http.setRequestProperty("Authorization", "Bearer $token")
             when (http.responseCode) {
-                404 -> synchronized(diskLock) {
+                403, 404 -> synchronized(diskLock) {
                     if (current()) {
                         cacheFile(context, accountId).delete()
                         publish(null)

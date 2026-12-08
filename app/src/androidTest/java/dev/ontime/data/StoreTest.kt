@@ -471,15 +471,36 @@ class StoreTest {
         Assert.assertEquals(edits[0].payload, store.archived.first().single().payload)
     }
 
-    @Test fun unlinkRetainsAttendanceAndAllowsAnotherOwner() = runBlocking {
+    @Test fun deletedCloudAccountRetainsAttendanceAndPreventsRebinding() = runBlocking {
         store.bindAccount("old")
         store.punchIn()
-        store.unlinkAccount()
-        Assert.assertNull(store.boundAccount())
+        store.detachDeletedAccount()
+        Assert.assertEquals("old", store.boundAccount())
         Assert.assertTrue(store.pending().isEmpty())
         Assert.assertEquals(1, store.days.first().size)
-        store.bindAccount("new")
-        Assert.assertEquals("new", store.boundAccount())
+        Assert.assertTrue(runCatching { store.bindAccount("new") }.isFailure)
+        Assert.assertEquals("old", store.boundAccount())
+    }
+
+    @Test fun missingSecondShiftCorrectionUsesTheSelectedSlot() = runBlocking {
+        current = LocalDateTime.parse("2026-12-04T20:45")
+        val date = current.toLocalDate()
+        val arrival = epoch(date.atTime(11, 30))
+        val end = epoch(date.atTime(17, 0))
+        Assert.assertTrue(runCatching {
+            store.correct(date.toString(), arrival, end, "Missing punch")
+        }.isFailure)
+        store.correct(date.toString(), arrival, end, "Missing punch", shift = dev.ontime.domain.PunchShift.SECOND_SHIFT)
+        Assert.assertEquals("HALF_DAY", db.records().day(date.toString())?.status)
+        store.correct(date.toString(), arrival, epoch(date.atTime(19, 45)), "Verified departure")
+        Assert.assertEquals("FULL_DAY", db.records().day(date.toString())?.status)
+    }
+
+    @Test fun sameInstantPunchOutKeepsTheOpenPunch() = runBlocking {
+        store.punchIn()
+        Assert.assertTrue(runCatching { store.punchOut() }.isFailure)
+        Assert.assertNull(store.days.first().single().outAt)
+        Assert.assertEquals(1, store.pending().size)
     }
 
     @Test fun backdatedCorrectionAndRemoteVoidReplayOnlyTheirWorkMonth() = runBlocking {

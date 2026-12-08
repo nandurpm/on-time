@@ -1,6 +1,12 @@
 -- Run against the dedicated test project as a database administrator.
 -- Use a transaction and synthetic identities so no test records remain.
 begin;
+do $$
+begin
+  assert position('write_budget' in pg_get_functiondef(
+    'ontime_private.write_change(uuid,text,text,bigint,jsonb)'::regprocedure
+  )) > 0, 'The current writer must retain the write budget';
+end $$;
 insert into auth.users (id, aud, role, email) values
   ('789011e4-caa1-4bfd-b097-76c11abe44b1', 'authenticated', 'authenticated', 'ontime-test-a@example.invalid'),
   ('789011e4-caa1-4bfd-b097-76c11abe44b2', 'authenticated', 'authenticated', 'ontime-test-b@example.invalid'),

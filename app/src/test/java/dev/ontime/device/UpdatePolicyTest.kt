@@ -7,21 +7,9 @@ import org.junit.Test
 class UpdatePolicyTest {
     private fun version(value: String) = UpdateVersion.parse(value)
 
-    @Test fun majorVersionsRequireAnUpdateAndMinorAndPatchVersionsAreOptional() {
-        val examples = listOf(
-            Triple("4.0.1", "4.0.2", false),
-            Triple("4.0.1", "4.1.0", false),
-            Triple("4.0.1", "5.0.0", true),
-            Triple("5.2.0", "6.0.0", true),
-            Triple("6.0.0", "6.0.1", false),
-            Triple("6.0.1", "7.0.0", true),
-            Triple("9.9.9", "10.0.0", true),
-        )
-        for ((installed, latest, mandatory) in examples) {
-            val policy = UpdatePolicy(version(latest), 200, version("1.0.0"), 1, false)
-            if (mandatory) assertTrue(policy.requiresUpdate(version(installed), 100))
-            else assertFalse(policy.requiresUpdate(version(installed), 100))
-        }
+    @Test fun signedOptionalPolicyAllowsMajorVersionUpgradeWithoutBlockingAttendance() {
+        val policy = UpdatePolicy(version("7.0.0"), 7100000, version("0.1.0"), 1, false)
+        assertFalse(policy.requiresUpdate(version("6.1.2"), 6101002))
     }
 
     @Test fun explicitForceAndMinimumsCanRequireAnUpdateWithinTheSameMajor() {

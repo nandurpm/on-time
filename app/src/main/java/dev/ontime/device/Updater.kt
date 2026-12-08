@@ -104,7 +104,7 @@ internal object Updater {
             val current = installed(context)
             val installedVersion = UpdateVersion.parse(current.versionName.orEmpty())
             val installedCode = PackageInfoCompat.getLongVersionCode(current)
-            if (version <= installedVersion || cached?.tag == tag) return@withLock cached
+            if (version <= installedVersion) return@withLock cached
             val assets = json.getJSONArray("assets")
             val names = (0 until assets.length()).map(assets::getJSONObject).associateBy { it.getString("name") }
             val apkName = names.keys.singleOrNull { it.endsWith(".apk") }
@@ -137,7 +137,10 @@ internal object Updater {
                 val policy = UpdatePolicy(version, metadata.getLong("latestVersionCode"),
                     UpdateVersion.parse(metadata.getString("minimumSupportedVersion")),
                     metadata.getLong("minimumSupportedVersionCode"), metadata.getBoolean("forceUpdate"))
-                if (policy.code <= installedCode) return@withLock cached
+                if (policy.code <= installedCode) {
+                    if (cached != null) return@withLock cached
+                    error("ON TIME ${tag.removePrefix("v")} is available, but this installation has a higher or equal Android version code ($installedCode).")
+                }
                 val mandatory = policy.requiresUpdate(installedVersion, installedCode)
                 release = release.copy(code = policy.code, sha256 = sha,
                     notes = metadata.optString("releaseNotes").ifBlank { release.notes }, mandatory = mandatory)
@@ -146,14 +149,10 @@ internal object Updater {
                     saveRequired(context, release)
                     return@withLock release
                 }
-            } else if (version.major > installedVersion.major) {
-                // Older releases still use the original GitHub checksum asset.
-                val file = download(context, release)
-                val archive = requireNotNull(context.packageManager.getPackageArchiveInfo(file.path, 0))
-                release = release.copy(code = PackageInfoCompat.getLongVersionCode(archive),
-                    sha256 = file.nameWithoutExtension, mandatory = true)
-                if (cached == null || requireNotNull(release.code) > requireNotNull(cached.code)) {
-                    saveRequired(context, release)
+                if (cached?.tag == tag && !mandatory) {
+                    check(preferences(context).edit().remove(REQUIRED).commit()) {
+                        "Could not clear the outdated update requirement"
+                    }
                     return@withLock release
                 }
             }

@@ -39,6 +39,7 @@ internal fun HolidaySwapControls(
     var sunday by remember { mutableStateOf<LocalDate?>(null) }
     var holiday by remember { mutableStateOf<LocalDate?>(null) }
     var extend by remember { mutableStateOf(false) }
+    var original by remember { mutableStateOf<HolidaySwap?>(null) }
 
     fun pick(initial: LocalDate, selected: (LocalDate) -> Unit) {
         DatePickerDialog(context, { _, year, month, day -> selected(LocalDate.of(year, month + 1, day)) },
@@ -49,6 +50,7 @@ internal fun HolidaySwapControls(
     Text("Make one Sunday a regular shift and move the company holiday to another date. Your weekly schedule stays the same.",
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = {
+        original = null
         sunday = null
         holiday = null
         extend = false
@@ -63,6 +65,15 @@ internal fun HolidaySwapControls(
                 if (swap.extendSaturday) Text("${swap.saturday} · Saturday ends at 5:00 PM",
                     style = MaterialTheme.typography.bodySmall)
             }
+            if (swap.affected.any { it >= today }) {
+                TextButton(onClick = {
+                    original = swap
+                    sunday = swap.sunday
+                    holiday = swap.holiday
+                    extend = swap.extendSaturday
+                    editing = true
+                }) { Text("Edit") }
+            }
             if (swap.affected.all { it >= today }) {
                 TextButton(onClick = { removing = swap }) { Text("Remove") }
             }
@@ -76,7 +87,7 @@ internal fun HolidaySwapControls(
             runCatching { HolidaySwap(working, replacement, extend) }.getOrNull() else null
         AlertDialog(
             onDismissRequest = { editing = false },
-            title = { Text("New holiday swap") },
+            title = { Text(if (original == null) "New holiday swap" else "Edit holiday swap") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = {
@@ -102,7 +113,7 @@ internal fun HolidaySwapControls(
                 TextButton(enabled = plan != null, onClick = {
                     val saved = requireNotNull(plan)
                     run("Holiday swap saved") {
-                        store.saveHolidaySwap(saved)
+                        store.saveHolidaySwap(saved, original)
                         Reminders.schedule(context)
                         editing = false
                     }

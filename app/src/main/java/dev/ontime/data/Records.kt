@@ -50,7 +50,6 @@ data class ArchivedEdit(@PrimaryKey val id:String,val stream:String,val kind:Str
 
 @Dao
 interface RecordsDao {
-    @Query("DELETE FROM meta WHERE name='owner'") suspend fun clearOwner()
     @Query("DELETE FROM revisions") suspend fun clearRevisions()
     @Query("DELETE FROM conflicts") suspend fun clearConflicts()
     @Query("SELECT * FROM outbox WHERE error IS NOT NULL ORDER BY sequence") fun blocked():Flow<List<Mutation>>
