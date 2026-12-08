@@ -24,11 +24,25 @@ import dev.ontime.R
 
 @Composable
 internal fun WelcomeScreen(onContinue: () -> Unit) {
-    Column(
+    WelcomeContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp),
+        actionLabel = "Get started",
+        onContinue = onContinue,
+    )
+}
+
+// This content can also be hosted inside Profile's LazyColumn, which owns scrolling.
+@Composable
+internal fun WelcomeContent(
+    actionLabel: String,
+    modifier: Modifier = Modifier,
+    onContinue: () -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -53,7 +67,7 @@ internal fun WelcomeScreen(onContinue: () -> Unit) {
                 .heightIn(max = 560.dp),
         )
         Button(onClick = onContinue, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Get started")
+            Text(actionLabel)
         }
     }
 }
