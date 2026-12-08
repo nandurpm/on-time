@@ -69,6 +69,7 @@ fun ProfileScreen(
     val calendarHolidays by store.calendarHolidays.collectAsState(initial = emptyList())
     val cloudState by
         remember(activity, store) { Cloud.status(activity, store) }.collectAsState(initial = "Local storage")
+    val syncedAt by produceState(0L, store, cloudState) { value = Cloud.lastSynced(activity) }
     var section by rememberSaveable { mutableStateOf("") }
     var edit by remember { mutableStateOf<PolicyField?>(null) }
     var addHoliday by remember { mutableStateOf(false) }
@@ -116,7 +117,7 @@ fun ProfileScreen(
                         if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Muted)
                         val connected = Cloud.email(activity) != null
                         StatusPill(if (connected) "Cloud account connected" else "Local profile", if (connected) Green else Blue)
-                        Cloud.lastSynced(activity).takeIf { connected && it > 0 }?.let {
+                        syncedAt.takeIf { connected && it > 0 }?.let {
                             Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}",
                                 color = Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
@@ -366,7 +367,6 @@ fun ProfileScreen(
                                 Text(cloudState, color = Muted)
                                 val pending by store.pendingCount.collectAsState(initial = 0)
                                 if (pending > 0) Detail("Pending changes", pending.toString())
-                                val syncedAt by produceState(0L, cloudState) { value = Cloud.lastSynced(activity) }
                                 syncedAt.takeIf { it > 0 }?.let {
                                     Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}", color = Muted)
                                 }
