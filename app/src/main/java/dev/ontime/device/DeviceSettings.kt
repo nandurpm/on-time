@@ -2,7 +2,6 @@ package dev.ontime.device
 
 import android.Manifest
 import android.app.NotificationManager
-import android.app.TimePickerDialog
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
@@ -31,7 +30,6 @@ import dev.ontime.ui.PaleBlue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
-import java.time.LocalTime
 
 @Composable
 private fun Toggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
@@ -50,7 +48,6 @@ fun DeviceSettings(section: String) {
         gps = result.values.any { it }
         prefs.prefs.edit().putBoolean("gps", gps).apply()
     }
-    var alarmStatus by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (section == "location") {
         Toggle("Save location with each punch", gps) {
@@ -63,71 +60,7 @@ fun DeviceSettings(section: String) {
         Text("Captured coordinates are included in backups and synced to your cloud account when connected.",
             style = MaterialTheme.typography.bodySmall, color = Muted)
         }
-        if (section == "reminders") {
-        DeviceSettingHeading("Offline reminders", "Set the alerts you want, even without a connection.")
-        ReminderHealthNotice(showHealthy = true)
-        if (Build.VERSION.SDK_INT >= 31) {
-            val manager = context.getSystemService(android.app.AlarmManager::class.java)
-            var exact by remember { mutableStateOf(manager?.canScheduleExactAlarms() == true) }
-            val grant = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-                exact = manager?.canScheduleExactAlarms() == true
-                Reminders.schedule(context)
-            }
-            if (!exact) Text("Exact alarms are off. Android may deliver reminders late.",
-                style = MaterialTheme.typography.bodySmall, color = Muted)
-            if (!exact) TextButton(onClick = {
-                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                    android.net.Uri.parse("package:${context.packageName}"))
-                runCatching { grant.launch(intent) }.onFailure { alarmStatus = "This phone uses approximate reminder times." }
-            }) { Text("Allow exact reminder times") }
-        }
-        if (alarmStatus.isNotEmpty()) Text(alarmStatus)
-        val settings by Store.get(context).settings.collectAsState(initial = emptyMap())
-        val reminderDays by Store.get(context).days.collectAsState(initial = emptyList())
-        val workZone = java.time.ZoneId.of(settings["timezone"] ?: "Asia/Kolkata")
-        val todayRecord = reminderDays.find { it.date == java.time.LocalDate.now(workZone).toString() }
-        Reminder.values().forEach { kind ->
-            var enabled by remember(kind) { mutableStateOf(prefs.prefs.getBoolean("enabled_$kind", kind.defaultEnabled)) }
-            var saved by remember(kind) { mutableStateOf(prefs.prefs.getString("time_$kind", null)) }
-            var error by remember(kind) { mutableStateOf("") }
-            val time = effectiveReminderTime(kind, settings, saved)
-            val fallback = time ?: LocalTime.MIDNIGHT
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(kind.label, Modifier.weight(1f))
-                if (kind == Reminder.SECOND) {
-                    val end = todayRecord?.takeIf { it.outAt == null }?.let(::secondShiftReminderInstant)
-                    Text(end?.atZone(workZone)?.format(dev.ontime.ui.clockFormatFor(context)) ?: "After Punch In",
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
-                } else if (kind == Reminder.LUNCH) {
-                    Text(LUNCH_TIME.format(dev.ontime.ui.clockFormatFor(context)),
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
-                } else TextButton(onClick = {
-                    TimePickerDialog(context, { _, hour, minute ->
-                        val picked = LocalTime.of(hour, minute)
-                        if (!morningTimeAllowed(kind, picked, settings)) {
-                            error = "Choose a time before the earliest shift start (${morningCutoff(settings)})."
-                        } else {
-                            saved = picked.toString()
-                            error = ""
-                            prefs.prefs.edit().putString("time_$kind", saved).apply()
-                            Reminders.schedule(context)
-                        }
-                    }, fallback.hour, fallback.minute, false).show()
-                }) { Text(time?.toString() ?: "Unavailable") }
-                Switch(enabled, onCheckedChange = {
-                    enabled = it
-                    prefs.prefs.edit().putBoolean("enabled_$kind", it).apply()
-                    Reminders.schedule(context)
-                })
-            }
-            if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-            else if (kind.isMorning && time == null) Text("A reminder cannot be scheduled before a midnight shift.",
-                color = MaterialTheme.colorScheme.error)
-            else if (kind.isMorning && saved != null && saved != time?.toString()) {
-                Text("Adjusted earlier to stay ahead of your current shift.", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        }
+        if (section == "reminders") V7ReminderControls()
         if (section == "updates") UpdateControl()
     }
 }
