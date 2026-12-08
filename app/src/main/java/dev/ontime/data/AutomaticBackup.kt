@@ -188,7 +188,7 @@ class AutomaticBackupWorker(context: Context, parameters: WorkerParameters) :
         try {
             val password = AutomaticBackup.passphrase(context)
                 ?: throw java.security.GeneralSecurityException("Backup passphrase unavailable")
-            val data = BackupEncryption.seal(Store.get(context).backup(), password)
+            val data = BackupEncryption.seal(Store.get(context).backup(dev.ontime.device.Reminders.backupPreferences(context)), password)
             if (AutomaticBackup.destination(context) != folder) return@withContext Result.success()
             val root = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
             val stamp = Instant.now().toString().replace(':', '-')

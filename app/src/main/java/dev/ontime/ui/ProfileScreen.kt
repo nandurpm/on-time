@@ -638,13 +638,13 @@ internal fun BackupControls(store: Store, run: RunAction) {
         pendingPassword = ""
         if (uri != null && password.length >= 12) run("Encrypted backup saved") {
             withContext(Dispatchers.IO) {
-                val data = BackupEncryption.seal(store.backup(), password)
+                val data = BackupEncryption.seal(store.backup(Reminders.backupPreferences(context)), password)
                 requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(data) }
             }
         }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
-    Text("Backups include attendance and saved punch locations. Keep the passphrase to restore on another device.")
+    Text("Backups include attendance, reminders, and saved punch locations. Keep the passphrase to restore on another device.")
     Detail("Automatic backup", if (automatic) "Encrypted daily" else "Off")
     if (automatic) {
         val backupError = backupStatus.error
@@ -695,7 +695,7 @@ internal fun BackupControls(store: Store, run: RunAction) {
                     }
                     BackupEncryption.open(file, password)
                 }
-                store.restore(json)
+                Reminders.restorePreferences(context, store.restore(json))
                 restoreUri = null
                 Reminders.schedule(context)
             }

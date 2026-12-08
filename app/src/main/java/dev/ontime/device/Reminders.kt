@@ -40,6 +40,31 @@ object Reminders {
         val app = context.applicationContext
         scope.launch { register(app) }
     }
+    internal fun backupPreferences(context: Context): Map<String, String> {
+        val values = DevicePrefs(context).prefs.all
+        return buildMap {
+            for (kind in Reminder.entries) {
+                (values["enabled_$kind"] as? Boolean)?.let { put("enabled_$kind", it.toString()) }
+                (values["time_$kind"] as? String)?.let { put("time_$kind", it) }
+            }
+        }
+    }
+
+    internal fun restorePreferences(context: Context, values: Map<String, String>?) {
+        if (values == null) return // Older backups have no device preferences.
+        val editor = DevicePrefs(context).prefs.edit()
+        for (kind in Reminder.entries) {
+            val toggle = "enabled_$kind"
+            editor.remove(toggle)
+            values[toggle]?.toBooleanStrictOrNull()?.let { editor.putBoolean(toggle, it) }
+            val time = "time_$kind"
+            editor.remove(time)
+            values[time]?.let { runCatching { java.time.LocalTime.parse(it) }.getOrNull() }
+                ?.let { editor.putString(time, it.toString()) }
+        }
+        editor.apply()
+    }
+
     private fun reminderTimeOn(kind: Reminder, date: LocalDate, settings: Map<String, String>,
                                prefs: SharedPreferences): java.time.LocalTime? {
         val usePlanEnd = kind in setOf(Reminder.OUT, Reminder.SAT) &&

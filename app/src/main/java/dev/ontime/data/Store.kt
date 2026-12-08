@@ -702,7 +702,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         dao.clearConflict(stream)
     }
 
-    suspend fun backup(): String = backupStore.backup()
+    suspend fun backup(reminderPreferences: Map<String, String>? = null): String = backupStore.backup(reminderPreferences)
     suspend fun restore(backup: String) = backupStore.restore(backup)
 
     companion object {

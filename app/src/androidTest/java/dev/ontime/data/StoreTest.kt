@@ -363,6 +363,12 @@ class StoreTest {
         Assert.assertEquals(1, store.archived.first().size)
     }
 
+    @Test fun backupRoundTripsReminderPreferencesWithoutChangingTheDatabaseSchema() = runBlocking {
+        val reminders = mapOf("enabled_FIRST" to "false", "time_URGENT" to "08:10")
+        val backup = store.backup(reminders)
+        Assert.assertEquals(reminders, store.restore(backup))
+    }
+
     @Test fun existingHolidayCannotBeUsedAsAReplacementDay() = runBlocking {
         val sunday = LocalDate.parse("2026-12-06")
         val holiday = LocalDate.parse("2026-12-09")
