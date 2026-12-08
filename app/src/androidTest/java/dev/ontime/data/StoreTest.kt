@@ -350,6 +350,19 @@ class StoreTest {
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
     }
 
+    @Test fun independentHolidaySwapEditsAreRebasedOntoTheCloudCalendar() = runBlocking {
+        val sunday = LocalDate.parse("2026-12-06")
+        val local = dev.ontime.domain.HolidaySwap(sunday, sunday.plusDays(1), false)
+        val remote = dev.ontime.domain.HolidaySwap(sunday.plusWeeks(1), sunday.plusDays(8), false)
+        store.saveHolidaySwap(local)
+        val payload = org.json.JSONObject().put("name", "holidaySwaps")
+            .put("value", dev.ontime.domain.encodeHolidaySwaps(listOf(remote))).toString()
+        Assert.assertTrue(store.mergeHolidaySwapConflict(payload, 4))
+        Assert.assertEquals(dev.ontime.domain.encodeHolidaySwaps(listOf(local, remote)), store.settings.first()["holidaySwaps"])
+        Assert.assertEquals(4L, store.pending().single().baseRevision)
+        Assert.assertEquals(1, store.archived.first().size)
+    }
+
     @Test fun existingHolidayCannotBeUsedAsAReplacementDay() = runBlocking {
         val sunday = LocalDate.parse("2026-12-06")
         val holiday = LocalDate.parse("2026-12-09")

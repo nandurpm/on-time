@@ -11,10 +11,12 @@ import kotlinx.coroutines.flow.*
 
 internal data class Ledger(
     val days: List<Day>, val profile: Profile, val holidays: List<Holiday>,
-    val leave: List<Leave>, val corrections: List<Correction>, val settings: Map<String,String>
+    val leave: List<Leave>, val corrections: List<Correction>, val settings: Map<String,String>, val installedOn: LocalDate? = null,
 ) {
     val zone get() = ZoneId.of(settings["timezone"] ?: "Asia/Kolkata")
     fun workingDays(rules: Map<String,String>) = (rules["workingDays"] ?: "1,2,3,4,5,6").split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
+    val unfundedCompOffDates by lazy { compOffBalance(LocalDate.MAX, days, leave).unfundedDates }
+    val trackingStart by lazy { installedOn?.let { attendanceTrackingStart(it, days, leave) } }
     val annualCL get() = settings["annualCL"]?.toDoubleOrNull() ?: 15.0
     fun time(ms: Long?, day: Day? = null): String {
         val stamp = ms ?: return ""
@@ -32,10 +34,12 @@ internal data class Ledger(
 }
 
 private data class Records(val days: List<Day>, val profile: Profile, val holidays: List<Holiday>)
-internal fun ledger(store: Store): Flow<Ledger> = combine(
+internal fun ledger(store: Store, installedAt: Long): Flow<Ledger> = combine(
     combine(store.days, store.profile, store.holidays, ::Records),
     store.leave, store.corrections, store.settings
-) { r, l, c, s -> Ledger(r.days, r.profile, r.holidays, l, c, s) }
+) { r, l, c, s -> val zone = ZoneId.of(s["timezone"] ?: "Asia/Kolkata")
+    Ledger(r.days, r.profile, r.holidays, l, c, s, Instant.ofEpochMilli(installedAt).atZone(zone).toLocalDate())
+}
 
 private val exportDateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 internal const val REPORT_SUMMARY = "Summary"
@@ -53,7 +57,7 @@ private fun leaveLabel(kind: String): String = when (kind) {
     else -> kind
 }
 
-internal data class DailyLine(val date: LocalDate, val scheduled: Boolean, val holiday: Holiday?, val day: Day?, val leave: Leave?, val rules: Map<String,String>) {
+internal data class DailyLine(val date: LocalDate, val scheduled: Boolean, val holiday: Holiday?, val day: Day?, val leave: Leave?, val rules: Map<String,String>, val unfundedCompOff: Boolean = false) {
     val leaveConflict get() = day?.let { record -> leave?.let(record::hasLeaveConflict) } == true
     val units get() = when(day?.status) { "FULL_DAY" -> 1.0; "HALF_DAY" -> 0.5; else -> 0.0 }
     fun status(today: LocalDate): String {
@@ -72,6 +76,7 @@ internal data class DailyLine(val date: LocalDate, val scheduled: Boolean, val h
             punchStatus,
             leave?.let { "${leaveLabel(it.type)} (${it.halfDays / 2.0} d)" },
             "Leave overlap".takeIf { leaveConflict },
+            "C-OFF credit unavailable".takeIf { unfundedCompOff },
             "Permission unavailable".takeIf { "unappliedPermissionMinutes" in rules },
         )
         return parts.joinToString(" · ").ifEmpty { if (date < today) "No record" else "Scheduled" }
@@ -91,14 +96,14 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
         val day = byDate[key]
         val rules = if (day == null) ledger.settings.withDatedSchedule(date) else gson.fromJson<Map<String,String>>(day.rules,ruleType)
         val holiday = if (day == null) holidays[key] else if (day.isHoliday) holidays[key] ?: Holiday(key,"Holiday") else null
-        DailyLine(date, holiday == null && date.dayOfWeek.value in ledger.workingDays(rules), holiday, day, leaves[key],rules)
+        DailyLine(date, holiday == null && date.dayOfWeek.value in ledger.workingDays(rules), holiday, day, leaves[key], rules, date in ledger.unfundedCompOffDates)
     }.toList()
     val elapsed = rows.filter { it.date <= today }
-    val scheduled = elapsed.filter { it.scheduled }
+    val scheduled = elapsed.filter { it.scheduled && (ledger.trackingStart?.let { start -> it.date >= start } ?: true) }
     val includesUnfinishedToday = scheduled.any { it.date == today && it.day?.outAt == null && it.leave?.halfDays != 2 }
     val leaveConflicts = rows.count { it.leaveConflict }
     val earned = rows.sumOf { (it.day?.coffHalfDays ?: 0) / 2.0 }
-    fun leaveDays(kind: String) = rows.filter { it.leave?.type == kind && !it.leaveConflict }.sumOf { it.leave!!.halfDays / 2.0 }
+    fun leaveDays(kind: String) = rows.filter { it.leave?.type == kind && !it.leaveConflict && !it.unfundedCompOff }.sumOf { it.leave!!.halfDays / 2.0 }
     val full = rows.count { it.units == 1.0 }
     val half = rows.count { it.units == 0.5 }
     val overtime = rows.sumOf { it.day?.otMinutes ?: 0 }
@@ -106,7 +111,7 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     val late = rows.count { it.day?.late == true }
     private val includePaid = ledger.settings["includePaidLeave"].toBoolean()
     val creditedDays = scheduled.sumOf {
-        val paid = if (includePaid && !it.leaveConflict && it.leave?.type in setOf("CL","C-OFF")) (it.leave?.halfDays ?: 0) / 2.0 else 0.0
+        val paid = if (includePaid && !it.leaveConflict && !it.unfundedCompOff && it.leave?.type in setOf("CL","C-OFF")) (it.leave?.halfDays ?: 0) / 2.0 else 0.0
         (it.units + paid).coerceAtMost(1.0)
     }
     val percentage = if (scheduled.isEmpty()) null else 100.0 * creditedDays / scheduled.size
@@ -144,6 +149,7 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
         listOf("Late arrivals", late),
         listOf("Missing punch outs to review", missingPunchOuts),
         listOf("Leave overlaps to review", leaveConflicts),
+        listOf("Unfunded C-OFF entries to review", rows.count { it.unfundedCompOff }),
         listOf("First late-allowance band used", rows.count { it.day?.allowance == 1 }),
         listOf("Second late-allowance band used", rows.count { it.day?.allowance == 2 }),
         listOf("Holidays in period", rows.count { it.holiday != null }),
@@ -185,7 +191,7 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
         REPORT_LEAVE to (listOf(listOf("Work date", "Leave type", "Leave (days)", "Permission (min)")) +
             rows.filter { it.leave != null || (it.day?.permissionMinutes ?: 0) > 0 }.map {
                 val label = it.leave?.type?.let(::leaveLabel).orEmpty()
-                listOf(it.date.toString(), if (it.leaveConflict) "$label (review overlap)" else label,
+                listOf(it.date.toString(), when { it.leaveConflict -> "$label (review overlap)"; it.unfundedCompOff -> "$label (credit unavailable)"; else -> label },
                     (it.leave?.halfDays ?: 0) / 2.0, it.day?.permissionMinutes ?: 0)
             }),
         REPORT_EXTRA to (listOf(listOf("Work date", "Classification", "Overtime (min)", "C-OFF earned (days)", "C-OFF used (days)")) +
@@ -197,7 +203,7 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
                 }
                 listOf(it.date.toString(), classification, it.day?.otMinutes ?: 0,
                     (it.day?.coffHalfDays ?: 0) / 2.0,
-                    if (it.leave?.type == "C-OFF" && !it.leaveConflict) it.leave.halfDays / 2.0 else 0.0)
+                    if (it.leave?.type == "C-OFF" && !it.leaveConflict && !it.unfundedCompOff) it.leave.halfDays / 2.0 else 0.0)
             }),
         REPORT_CORRECTIONS to (listOf(listOf("Work date", "Modified at", "Original in", "Original out", "Corrected in", "Corrected out", "Reason")) +
             audit.map { listOf(it.date, Instant.ofEpochMilli(it.at).atZone(ledger.zone).toLocalDateTime().toString(),

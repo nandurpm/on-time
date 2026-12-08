@@ -358,6 +358,11 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                                 .appendQueryParameter("record_key", "eq.$key")
                                 .build().toString()
                             val canonical = JSONArray(request(path, token)).optJSONObject(0)
+                            if (kind == "setting" && key == dev.ontime.domain.HOLIDAY_SWAPS_KEY && canonical != null &&
+                                store.mergeHolidaySwapConflict(canonical.getJSONObject("body").toString(), canonical.getLong("revision"))) {
+                                dev.ontime.device.Reminders.schedule(c)
+                                continue
+                            }
                             if (canonical == null) {
                                 store.stageConflict("missing", m.stream, "{}", 0)
                             } else {
