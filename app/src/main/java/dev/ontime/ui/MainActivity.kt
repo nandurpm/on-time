@@ -103,10 +103,21 @@ class MainActivity : FragmentActivity() {
         setContent {
             val generation by Cloud.localLedgerSession.collectAsState()
             key(generation) {
-                val store by produceState<Store?>(null) { value = Store.get(this@MainActivity) }
-                val selected = store
+                val loaded by produceState<Result<Store>?>(null) {
+                    value = try {
+                        Result.success(Store.get(this@MainActivity))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+                val selected = loaded?.getOrNull()
                 if (selected == null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                        if (loaded == null) CircularProgressIndicator()
+                        else Text("ON TIME could not open this profile. Restart the app to retry.")
+                    }
                 } else {
                     val settings by selected.settings.collectAsState(initial = emptyMap())
                     OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {

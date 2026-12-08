@@ -26,17 +26,27 @@ class LocalLedgerIsolationTest {
 
         val reopened = LocalLedgerRegistry(prefix)
         assertEquals("", reopened.open(context, null).profile.first().name)
-        val accountB = reopened.open(context, b, claimLegacy = true)
+        val accountB = reopened.open(context, b)
         assertEquals("", accountB.profile.first().name)
         assertTrue(accountB.pending().isEmpty())
         accountB.saveProfile(Profile(name = "Account B fixture"))
 
-        val accountA = reopened.open(context, a, claimLegacy = true)
+        val accountA = reopened.open(context, a)
         assertEquals("Account A fixture", accountA.profile.first().name)
         assertEquals(pending, accountA.pending().single().id)
         assertEquals("Account B fixture", reopened.open(context, b).profile.first().name)
         assertTrue(runCatching { reopened.open(context, null).restore(accountA.backup()) }.isFailure)
     }
+    @Test fun unownedLegacyRecordsStayInTheLocalProfileAfterSignIn() = runBlocking(Dispatchers.IO) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val registry = LocalLedgerRegistry("isolation-${UUID.randomUUID()}-")
+        registry.open(context, null).saveProfile(Profile(name = "Unowned legacy fixture"))
+        val signedIn = registry.open(context, UUID.randomUUID().toString())
+        assertEquals("", signedIn.profile.first().name)
+        assertTrue(signedIn.pending().isEmpty())
+        assertEquals("Unowned legacy fixture", registry.open(context, null).profile.first().name)
+    }
+
     @Test fun seededUpgradePreservesAttendanceAndPendingEdits() = runBlocking(Dispatchers.IO) {
         val arguments = androidx.test.platform.app.InstrumentationRegistry.getArguments()
         org.junit.Assume.assumeTrue(arguments.getString("seededUpgrade") == "true")

@@ -13,20 +13,20 @@ internal class LocalLedgerRegistry(private val prefix: String = "") {
     private fun store(context: Context, name: String): Store =
         stores.getOrPut(name) { Store.openDatabase(context, "$prefix$name") }
 
-    suspend fun open(context: Context, account: String?, claimLegacy: Boolean = false): Store =
+    suspend fun open(context: Context, account: String?): Store =
         mutex.withLock {
             val legacy = store(context, legacyName)
-            val name = filename(legacy.boundAccount(), account, claimLegacy)
+            val name = filename(legacy.boundAccount(), account)
             val selected = store(context, name)
             if (account != null && selected.boundAccount() != account) selected.bindAccount(account)
             selected
         }
 
-    internal fun filename(legacyOwner: String?, account: String?, claimLegacy: Boolean): String {
+    internal fun filename(legacyOwner: String?, account: String?): String {
         if (account == null) return if (legacyOwner == null) legacyName else "on-time-guest.db"
         val id = UUID.fromString(account).toString()
         require(id == account) { "Invalid cloud account identifier." }
-        if (legacyOwner == account || (legacyOwner == null && claimLegacy)) return legacyName
+        if (legacyOwner == account) return legacyName
         return "on-time-account-$id.db"
     }
 }

@@ -371,6 +371,7 @@ fun ProfileScreen(
                                     Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}", color = Muted)
                                 }
                                 if (email == null) {
+                                    Text("Attendance saved on this device stays in the local profile. Sign out to return to it.", color = Muted)
                                     SignInForm(activity) {}
                                 } else {
                                     Button(

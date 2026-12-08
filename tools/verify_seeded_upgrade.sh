@@ -6,6 +6,7 @@ fixture_dir=$(mktemp -d)
 trap 'rm -rf "$fixture_dir"' EXIT
 
 git fetch --depth=1 origin refs/tags/v7.0.0
+test "$(git rev-parse FETCH_HEAD)" = 99b5096bcecc37c8fbdff072911e848149e02355ea5b78e2f3d3a815ff2e6729
 git archive FETCH_HEAD | tar -x -C "$fixture_dir"
 (
     cd "$fixture_dir"

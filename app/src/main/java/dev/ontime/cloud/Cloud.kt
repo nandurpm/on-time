@@ -250,7 +250,7 @@ object Cloud {
         val user = session.getJSONObject("user")
         val email = user.optString("email", "").trim()
         require(email.isNotEmpty() && email != "null") { "This sign-in did not return a verified email address." }
-        LocalLedgers.open(c, user.getString("id"), claimLegacy = true)
+        LocalLedgers.open(c, user.getString("id"))
         saveSession(c,session)
         prefs(c).edit().remove("pkce").remove("pkce_at").putString("email",email).apply()
         changeLedger(c)
