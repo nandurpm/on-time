@@ -11,18 +11,23 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import dev.ontime.domain.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import java.time.*
 
 /** A database transaction covers every record edit and its durable outbox entry. */
-class Store internal constructor(private val db:LocalDb, private val clock:Clock = Clock.systemUTC()) {
+class Store internal constructor(private val db:LocalDb, private val clock:Clock = Clock.systemUTC(),
+    internal val databaseName: String? = null) {
     private val dao = db.records()
     private val json:Gson = GsonBuilder().serializeNulls().create()
     private val backupStore = BackupStore(db, json, ::validateSettings) { recalculate(it) }
     val days = dao.days()
     internal suspend fun day(date: LocalDate): Day? = dao.day(date.toString())
+    internal suspend fun recentOpenDay(at: Instant): Day? =
+        dao.recentOpenDay(at.minus(Duration.ofHours(24)).toEpochMilli(), at.toEpochMilli())
     val profile = dao.profile().map { it ?: Profile() }
     val settings = dao.settings().map { rows -> rows.associate { it.name to it.value } }
     val calendarHolidays = dao.holidays()
@@ -117,8 +122,44 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     suspend fun setting(key: String, value: String) = db.withTransaction {
         validateSetting(key, value)
         val row = Setting(key, value)
+        val previous = if (key == HOLIDAY_SWAPS_KEY) config()[key].orEmpty() else null
         dao.put(row)
-        enqueue("setting", key, row)
+        if (previous == null) enqueue("setting", key, row)
+        else enqueue("setting", key, json.toJsonTree(row).asJsonObject.apply {
+            addProperty("calendarBase", previous)
+        })
+    }
+
+    /** Rebase independent changes onto the latest cloud value while retaining the audit trail. */
+    internal suspend fun mergeHolidaySwapConflict(payload: String, revision: Long): Boolean = db.withTransaction {
+        val key = HOLIDAY_SWAPS_KEY
+        val stream = "setting/$key"
+        val edits = dao.events(stream)
+        if (edits.isEmpty() || revision <= (dao.revision(stream) ?: 0)) return@withTransaction false
+        val merge = runCatching {
+            val original = JsonParser.parseString(edits.first().payload).asJsonObject.get("calendarBase")?.asString
+                ?: return@withTransaction false
+            val remote = json.fromJson(payload, Setting::class.java)
+            require(remote.name == key)
+            val merged = mergeHolidaySwaps(original, config()[key].orEmpty(), remote.value)
+            validateSetting(key, merged)
+            merged to remote.value
+        }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            return@withTransaction false
+        }
+        val (merged, remote) = merge
+        for (edit in edits) {
+            dao.put(ArchivedEdit(edit.id, stream, edit.kind, edit.key, edit.payload, clock.millis(), "Merged calendar edit"))
+            dao.remove(edit.id)
+        }
+        dao.put(Setting(key, merged))
+        dao.put(Revision(stream, revision))
+        dao.clearConflict(stream)
+        if (merged != remote) enqueue("setting", key, json.toJsonTree(Setting(key, merged)).asJsonObject.apply {
+            addProperty("calendarBase", remote)
+        })
+        true
     }
 
     private suspend fun checkUnrecordedSwapDates(dates: Set<LocalDate>, values: Map<String, String>) {
@@ -193,8 +234,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
 
     private suspend fun newDay(date:LocalDate,stamp:Long,v:Map<String,String>):Day {
         // Snapshot the policy that applies to this work date, including the timezone.
-        return Day(date=date.toString(),inAt=stamp,zone=zone(v).id,
-            rules=json.toJson(withCurrentDeparturePolicy(v.withDatedSchedule(date).filterKeys { it in policyKeys }) + (wholeHourOvertimeKey to "true")),isHoliday=isHoliday(date,v))
+        val rules = withCurrentDeparturePolicy(v.withDatedSchedule(date).filterKeys { it in policyKeys }) +
+            mapOf(wholeHourOvertimeKey to "true", elapsedOvertimeKey to "true",
+                "datedSchedule" to v.holidaySwaps().any { it.isWorkingOverride(date) }.toString())
+        return Day(date=date.toString(),inAt=stamp,zone=zone(v).id,rules=json.toJson(rules),isHoliday=isHoliday(date,v))
     }
     private fun encode(fix:Fix?):String? = fix?.let {
         require(it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 && it.accuracy.isFinite() && it.accuracy>=0)
@@ -310,7 +353,11 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             val result = AttendanceEngine.evaluate(day, start.toLocalTime(), end?.toLocalTime(), used, p,
                 row.isHoliday, permission, extra, shift, elapsed.takeIf { shift != null || overnight }, overnight,
                 scheduledSecondShift = v[SCHEDULED_SECOND_SHIFT] == "true",
-                wholeHourOvertime = v[wholeHourOvertimeKey] == "true")
+                wholeHourOvertime = v[wholeHourOvertimeKey] == "true",
+                regularOvertimeMinutes = end?.takeIf { v[elapsedOvertimeKey] == "true" }?.let {
+                    val threshold = if (day.dayOfWeek == DayOfWeek.SATURDAY) p.saturdayOtStart else p.weekdayEnd
+                    AttendanceEngine.elapsedRegularOvertime(start, it, threshold)
+                })
             require(result.status!=DayStatus.BLOCKED) { "Normal Punch In closes at ${p.latestStart}." }
             val conversion=v["coffMinutesPerDay"]?.toIntOrNull()
             val credits=if(extra==ExtraWork.C_OFF && conversion!=null && conversion>0)
@@ -430,8 +477,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val v=config()
         require(LeaveLedger.casualRemaining(target.withMonth(12).withDayOfMonth(31),entries,v["annualCL"]?.toDouble() ?: 15.0)>=0) { "Insufficient casual leave." }
         if(type=="C-OFF") {
-            val credits=dao.allDays().filter { it.coffHalfDays>0 }.map { CompCredit(LocalDate.parse(it.date),it.coffHalfDays/2.0,it.coffValidThrough?.let(LocalDate::parse)) }
-            LeaveLedger.compRemaining(entries.maxOf { it.date },credits,entries)
+            val balance = compOffBalance(entries.maxOf { it.date }, dao.allDays(), existing + row)
+            require(balance.unfundedDates.isEmpty()) {
+                "C-OFF balance insufficient on ${balance.unfundedDates.first()}. Review the leave in History."
+            }
         }
         dao.put(row)
         enqueue("leave",date,row)
@@ -656,35 +705,48 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         dao.clearConflict(stream)
     }
 
-    suspend fun backup(): String = backupStore.backup()
+    suspend fun backup(reminderPreferences: Map<String, String>? = null): String = backupStore.backup(reminderPreferences)
     suspend fun restore(backup: String) = backupStore.restore(backup)
 
     companion object {
         // Absent in historical Day.rules; those closed days keep their original departure policy.
+        private const val elapsedOvertimeKey = "elapsedOvertime"
         private const val wholeHourOvertimeKey = "wholeHourOvertime"
         private const val departurePolicyKey="departurePolicyVersion"
         private const val currentDepartureVersion=2
         private val policyKeys=setOf("weekdayStart","saturdayStart","weekdayEnd","saturdayEnd","weekdayEarly","saturdayEarly",
             "firstGraceMinutes","secondGraceMinutes","firstLimit","secondLimit","latestStart","secondShiftStart","secondShiftEnd",
             "secondShiftEnabled","saturdayOtStart","saturdayOtMinimum","weekdayOtMinimum","breakMinutes","workingDays","coffMinutesPerDay","coffExpiryDays")
-        @Volatile private var instance:Store?=null
-        fun get(context:Context):Store = instance ?: synchronized(this) {
-            instance ?: Store(Room.databaseBuilder(context.applicationContext,LocalDb::class.java,"on-time.db")
+        internal suspend fun get(context: Context): Store = withContext(Dispatchers.IO) {
+            LocalLedgers.open(context, dev.ontime.cloud.Cloud.localAccountId(context))
+        }
+
+        internal fun openDatabase(context: Context, filename: String): Store = Store(Room.databaseBuilder(context.applicationContext,LocalDb::class.java,filename)
                 .addCallback(object:RoomDatabase.Callback() {
                     override fun onCreate(db:SupportSQLiteDatabase) {
                         retainedCalendar.forEach { db.execSQL("INSERT INTO holidays(date,name,greeting,enabled) VALUES(?,?,?,?)",
                             arrayOf<Any>(it.date,it.name,it.greeting,if(it.enabled) 1 else 0)) }
                     }
-                }).build()).also { instance=it }
-        }
+                }).build(), databaseName = filename)
+
     }
 }
 
 
-fun compOffRemaining(asOf:LocalDate,days:List<Day>,leave:List<Leave>):Double {
+fun compOffRemaining(asOf:LocalDate,days:List<Day>,leave:List<Leave>):Double =
+    compOffBalance(asOf, days, leave).remaining
+
+internal fun compOffBalance(asOf: LocalDate, days: List<Day>, leave: List<Leave>): LeaveLedger.CompBalance {
     val credits=days.filter { it.coffHalfDays>0 }.map {
         CompCredit(LocalDate.parse(it.date),it.coffHalfDays/2.0,it.coffValidThrough?.let(LocalDate::parse))
     }
-    val debits=leave.filter { it.type=="C-OFF" }.map { LeaveEntry(LocalDate.parse(it.date),LeaveKind.C_OFF,it.halfDays/2.0) }
-    return LeaveLedger.compRemaining(asOf,credits,debits)
+    val byDate = days.associateBy { it.date }
+    val debits = leave.filter { it.type == "C-OFF" && byDate[it.date]?.hasLeaveConflict(it) != true }
+        .map { LeaveEntry(LocalDate.parse(it.date), LeaveKind.C_OFF, it.halfDays / 2.0) }
+    return LeaveLedger.reconcileCompOff(asOf, credits, debits)
 }
+
+
+internal fun attendanceTrackingStart(installedOn: LocalDate, days: List<Day>, leave: List<Leave>): LocalDate =
+    minOf(installedOn, days.minOfOrNull { LocalDate.parse(it.date) } ?: installedOn,
+        leave.minOfOrNull { LocalDate.parse(it.date) } ?: installedOn)

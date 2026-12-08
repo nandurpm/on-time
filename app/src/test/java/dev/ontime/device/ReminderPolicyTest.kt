@@ -77,4 +77,15 @@ class ReminderPolicyTest {
         )
         assertEquals(java.time.Instant.parse("2026-12-03T15:15:00Z"), secondShiftReminderInstant(record))
     }
+    @Test fun departureReminderUsesTheSavedShiftAndWorkTimezone() {
+        val zone = java.time.ZoneId.of("Asia/Kolkata")
+        val date = java.time.LocalDate.parse("2026-12-05")
+        val punch = date.atTime(8, 15).atZone(zone).toInstant().toEpochMilli()
+        val day = Day(date.toString(), inAt = punch, zone = zone.id,
+            rules = """{"saturdayEnd":"17:00","datedSchedule":"true","workingDays":"1,2,3,4,5,6"}""")
+        assertEquals(date.atTime(17, 0).atZone(zone).toInstant(),
+            savedDepartureTarget(Reminder.SAT, day,
+                mapOf("saturdayEnd" to "15:30", "timezone" to "America/New_York"), "15:30"))
+        assertNull(savedDepartureTarget(Reminder.SAT, day.copy(outAt = punch + 1), emptyMap(), null))
+    }
 }

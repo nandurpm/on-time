@@ -36,7 +36,11 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReportsScreen(store: Store) {
-    val data by remember(store) { ledger(store) }.collectAsState(initial=null)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val installedAt = remember(context) {
+        context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
+    }
+    val data by remember(store, installedAt) { ledger(store, installedAt) }.collectAsState(initial=null)
     val source=data
     if(source==null) {
         Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {

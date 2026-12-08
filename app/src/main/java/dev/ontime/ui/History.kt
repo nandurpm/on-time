@@ -81,9 +81,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     fun workdays(date: LocalDate) = (settings.withDatedSchedule(date)["workingDays"] ?: "1,2,3,4,5,6").split(",").map(String::trim)
     val dates = (1..month.lengthOfMonth()).map { month.atDay(it) }
     val trackingStart = remember(installedOn, all, leaves) {
-        val earliestRecord = all.minOfOrNull { it.date }
-        val earliestLeave = leaves.minOfOrNull { it.date }
-        minOf(earliestRecord ?: installedOn.toString(), earliestLeave ?: installedOn.toString(), installedOn.toString())
+        attendanceTrackingStart(installedOn, all, leaves).toString()
     }
     fun isAbsent(date: LocalDate): Boolean {
         val key = date.toString()
@@ -408,6 +406,9 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 holidayMap[selected]?.let { Text(it.greeting, color = Muted) }
                 recordedLeave.forEach { entry ->
                     Detail(entry.type, dayCount(entry.halfDays / 2.0))
+                    if (entry.type == "C-OFF" && chosen in compOffBalance(chosen, all, leaves).unfundedDates) {
+                        Text("C-OFF credit is unavailable for this date. Review the earning punches or cancel the leave.", color = Orange)
+                    }
                     if (rec?.hasLeaveConflict(entry) == true) {
                         Text("Leave overlaps attendance. Review the punches or cancel the leave entry.", color = Orange)
                     }

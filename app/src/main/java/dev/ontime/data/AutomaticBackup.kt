@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import dev.ontime.cloud.Vault
 import java.io.IOException
 import java.time.Instant
@@ -84,16 +85,31 @@ internal object AutomaticBackup {
     internal const val backupsToKeep = 5
     private val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-    private fun prefs(context: Context) =
-        context.getSharedPreferences("automatic_backup", Context.MODE_PRIVATE)
+    private fun ledgerKey(store: Store) = requireNotNull(store.databaseName)
 
-    fun destination(context: Context): Uri? = prefs(context).let { storage ->
+    internal fun prefs(context: Context, store: Store) = context.getSharedPreferences(
+        if (ledgerKey(store) == "on-time.db") "automatic_backup" else "automatic_backup_${ledgerKey(store)}",
+        Context.MODE_PRIVATE,
+    )
+
+    internal fun filenamePrefix(store: Store): String {
+        val name = ledgerKey(store)
+        if (name == "on-time.db") return "ON-TIME-backup-"
+        val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(name.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+        return "ON-TIME-backup-$fingerprint-"
+    }
+
+    private fun workName(store: Store) =
+        if (ledgerKey(store) == "on-time.db") workName else "$workName-${ledgerKey(store)}"
+
+    fun destination(context: Context, store: Store): Uri? = prefs(context, store).let { storage ->
         if (!storage.contains("passphrase")) null else storage.getString("folder", null)?.let(Uri::parse)
     }
 
-    fun passphrase(context: Context): String? = Vault.get(context, "passphrase", prefs(context))
+    fun passphrase(context: Context, store: Store): String? = Vault.get(context, "passphrase", prefs(context, store))
 
-    fun status(context: Context): AutomaticBackupStatus = prefs(context).let { storage ->
+    fun status(context: Context, store: Store): AutomaticBackupStatus = prefs(context, store).let { storage ->
         AutomaticBackupStatus(
             lastAttempt = storage.getLong("last_attempt", 0L).takeIf { it > 0 },
             lastSuccess = storage.getLong("last_success", 0L).takeIf { it > 0 },
@@ -102,46 +118,48 @@ internal object AutomaticBackup {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun observeStatus(context: Context): Flow<AutomaticBackupStatus> = callbackFlow {
-        val storage = prefs(context)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(status(context)) }
+    fun observeStatus(context: Context, store: Store): Flow<AutomaticBackupStatus> = callbackFlow {
+        val storage = prefs(context, store)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(status(context, store)) }
         storage.registerOnSharedPreferenceChangeListener(listener)
-        trySend(status(context))
+        trySend(status(context, store))
         awaitClose { storage.unregisterOnSharedPreferenceChangeListener(listener) }
     }.distinctUntilChanged()
 
-    fun runNow(context: Context) {
+    fun runNow(context: Context, store: Store) {
         val manager = WorkManager.getInstance(context)
-        val periodic = PeriodicWorkRequestBuilder<AutomaticBackupWorker>(1, TimeUnit.DAYS).build()
-        manager.enqueueUniquePeriodicWork(workName, ExistingPeriodicWorkPolicy.REPLACE, periodic)
-        val request = OneTimeWorkRequestBuilder<AutomaticBackupWorker>().build()
-        manager.enqueueUniqueWork("$workName-once", ExistingWorkPolicy.KEEP, request)
+        val data = workDataOf("ledger" to ledgerKey(store))
+        val name = workName(store)
+        val periodic = PeriodicWorkRequestBuilder<AutomaticBackupWorker>(1, TimeUnit.DAYS).setInputData(data).build()
+        manager.enqueueUniquePeriodicWork(name, ExistingPeriodicWorkPolicy.REPLACE, periodic)
+        val request = OneTimeWorkRequestBuilder<AutomaticBackupWorker>().setInputData(data).build()
+        manager.enqueueUniqueWork("$name-once", ExistingWorkPolicy.KEEP, request)
     }
 
-    fun select(context: Context, folder: Uri, passphrase: String) {
-        val previous = destination(context)
+    fun select(context: Context, store: Store, folder: Uri, passphrase: String) {
+        val previous = destination(context, store)
         context.contentResolver.takePersistableUriPermission(folder, readWrite)
-        Vault.put(context, "passphrase", passphrase, prefs(context))
-        prefs(context).edit().putString("folder", folder.toString())
+        Vault.put(context, "passphrase", passphrase, prefs(context, store))
+        prefs(context, store).edit().putString("folder", folder.toString())
             .remove("last_attempt").remove("last_success").remove("last_error").apply()
         if (previous != null && previous != folder) {
             runCatching { context.contentResolver.releasePersistableUriPermission(previous, readWrite) }
         }
-        runNow(context)
+        runNow(context, store)
     }
 
-    fun stop(context: Context) {
-        val previous = destination(context)
-        prefs(context).edit().remove("folder").remove("passphrase")
+    fun stop(context: Context, store: Store) {
+        val previous = destination(context, store)
+        prefs(context, store).edit().remove("folder").remove("passphrase")
             .remove("last_attempt").remove("last_success").remove("last_error").apply()
-        WorkManager.getInstance(context).cancelUniqueWork(workName)
-        WorkManager.getInstance(context).cancelUniqueWork("$workName-once")
+        WorkManager.getInstance(context).cancelUniqueWork(workName(store))
+        WorkManager.getInstance(context).cancelUniqueWork("${workName(store)}-once")
         previous?.let { uri ->
             runCatching { context.contentResolver.releasePersistableUriPermission(uri, readWrite) }
         }
     }
 
-    internal fun pruneBackups(context: Context, folder: Uri, keep: Int = backupsToKeep) {
+    internal fun pruneBackups(context: Context, folder: Uri, prefix: String, keep: Int = backupsToKeep) {
         val resolver = context.contentResolver
         val documentId = DocumentsContract.getTreeDocumentId(folder)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, documentId)
@@ -160,12 +178,14 @@ internal object AutomaticBackup {
             buildList {
                 while (rows.moveToNext()) {
                     val name = rows.getString(nameColumn) ?: continue
-                    if (!automaticBackupName.matches(name)) continue
+                    if (!name.startsWith(prefix)) continue
+                    val normalizedName = "ON-TIME-backup-" + name.removePrefix(prefix)
+                    if (!automaticBackupName.matches(normalizedName)) continue
                     val id = rows.getString(idColumn)?.takeIf { it.isNotBlank() } ?: continue
                     val modified = if (modifiedColumn >= 0 && !rows.isNull(modifiedColumn)) {
                         rows.getLong(modifiedColumn).takeIf { it > 0 }
                     } else null
-                    add(BackupDocument(id, name, modified))
+                    add(BackupDocument(id, normalizedName, modified))
                 }
             }
         }
@@ -180,19 +200,23 @@ class AutomaticBackupWorker(context: Context, parameters: WorkerParameters) :
     CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val context = applicationContext
-        val folder = AutomaticBackup.destination(context) ?: return@withContext Result.success()
+        val store = Store.get(context)
+        val expected = inputData.getString("ledger") ?: "on-time.db"
+        if (expected != store.databaseName) return@withContext Result.success()
+        val folder = AutomaticBackup.destination(context, store) ?: return@withContext Result.success()
+        val prefix = AutomaticBackup.filenamePrefix(store)
         val resolver = context.contentResolver
         var created: Uri? = null
-        val storage = context.getSharedPreferences("automatic_backup", Context.MODE_PRIVATE)
+        val storage = AutomaticBackup.prefs(context, store)
         storage.edit().putLong("last_attempt", System.currentTimeMillis()).remove("last_error").apply()
         try {
-            val password = AutomaticBackup.passphrase(context)
+            val password = AutomaticBackup.passphrase(context, store)
                 ?: throw java.security.GeneralSecurityException("Backup passphrase unavailable")
-            val data = BackupEncryption.seal(Store.get(context).backup(), password)
-            if (AutomaticBackup.destination(context) != folder) return@withContext Result.success()
+            val data = BackupEncryption.seal(store.backup(dev.ontime.device.Reminders.backupPreferences(context)), password)
+            if (AutomaticBackup.destination(context, store) != folder) return@withContext Result.success()
             val root = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
             val stamp = Instant.now().toString().replace(':', '-')
-            val file = DocumentsContract.createDocument(resolver, root, "application/octet-stream", "ON-TIME-backup-$stamp.ontime")
+            val file = DocumentsContract.createDocument(resolver, root, "application/octet-stream", "$prefix$stamp.ontime")
                 ?: throw IOException("Backup folder did not create a file.")
             created = file
             val output = resolver.openOutputStream(file, "wt") ?: throw IOException("Backup file is unavailable.")
@@ -200,7 +224,7 @@ class AutomaticBackupWorker(context: Context, parameters: WorkerParameters) :
             created = null
             storage.edit().putLong("last_success", System.currentTimeMillis()).remove("last_error").apply()
             val cleanupWarning = try {
-                AutomaticBackup.pruneBackups(context, folder)
+                AutomaticBackup.pruneBackups(context, folder, prefix)
                 null
             } catch (e: CancellationException) {
                 throw e

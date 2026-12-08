@@ -68,7 +68,8 @@ fun ProfileScreen(
     val holidays by store.holidays.collectAsState(initial = emptyList())
     val calendarHolidays by store.calendarHolidays.collectAsState(initial = emptyList())
     val cloudState by
-        remember(activity) { Cloud.status(activity) }.collectAsState(initial = "Local storage")
+        remember(activity, store) { Cloud.status(activity, store) }.collectAsState(initial = "Local storage")
+    val syncedAt by produceState(0L, store, cloudState) { value = Cloud.lastSynced(activity) }
     var section by rememberSaveable { mutableStateOf("") }
     var edit by remember { mutableStateOf<PolicyField?>(null) }
     var addHoliday by remember { mutableStateOf(false) }
@@ -116,7 +117,7 @@ fun ProfileScreen(
                         if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Muted)
                         val connected = Cloud.email(activity) != null
                         StatusPill(if (connected) "Cloud account connected" else "Local profile", if (connected) Green else Blue)
-                        Cloud.lastSynced(activity).takeIf { connected && it > 0 }?.let {
+                        syncedAt.takeIf { connected && it > 0 }?.let {
                             Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}",
                                 color = Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
@@ -301,9 +302,9 @@ fun ProfileScreen(
                                     }
                                 }
                             }
-                            "Location" -> DeviceSettings("location")
-                            "Notifications & reminders" -> DeviceSettings("reminders")
-                            "App updates" -> DeviceSettings("updates")
+                            "Location" -> DeviceSettings("location", store)
+                            "Notifications & reminders" -> DeviceSettings("reminders", store)
+                            "App updates" -> DeviceSettings("updates", store)
                             "Help & support" -> TextButton(onClick = {
                                 run("") {
                                     activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
@@ -366,10 +367,11 @@ fun ProfileScreen(
                                 Text(cloudState, color = Muted)
                                 val pending by store.pendingCount.collectAsState(initial = 0)
                                 if (pending > 0) Detail("Pending changes", pending.toString())
-                                Cloud.lastSynced(activity).takeIf { it > 0 }?.let {
+                                syncedAt.takeIf { it > 0 }?.let {
                                     Text("Last synced ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))}", color = Muted)
                                 }
                                 if (email == null) {
+                                    Text("Attendance saved on this device stays in the local profile. Sign out to return to it.", color = Muted)
                                     SignInForm(activity) {}
                                 } else {
                                     Button(
@@ -545,7 +547,7 @@ fun ProfileScreen(
             title = { Text("Delete cloud account?") },
             text = {
                 Text(
-                    "This permanently deletes the signed-in account and its cloud attendance records. Attendance history stays on this device. Your external sign-in account is unaffected."
+                    "This permanently deletes the signed-in account and its cloud attendance records. Export a backup first if you need your local records. The deleted account can no longer open its on-device attendance."
                 )
             },
             confirmButton = {
@@ -619,16 +621,16 @@ private fun ProfileEditor(profile: Profile, store: Store, run: RunAction) {
 @Composable
 internal fun BackupControls(store: Store, run: RunAction) {
     val context = LocalContext.current
-    var automatic by remember { mutableStateOf(AutomaticBackup.destination(context) != null) }
-    val backupStatus by remember(context) { AutomaticBackup.observeStatus(context) }
-        .collectAsState(initial = AutomaticBackup.status(context))
+    var automatic by remember { mutableStateOf(AutomaticBackup.destination(context, store) != null) }
+    val backupStatus by remember(context) { AutomaticBackup.observeStatus(context, store) }
+        .collectAsState(initial = AutomaticBackup.status(context, store))
     var destinationChoice by remember { mutableStateOf("") }
     var pendingPassword by remember { mutableStateOf("") }
     val backupFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val password = pendingPassword
         pendingPassword = ""
         if (uri != null && password.length >= 12) run("Encrypted daily backup enabled") {
-            AutomaticBackup.select(context, uri, password)
+            AutomaticBackup.select(context, store, uri, password)
             automatic = true
         }
     }
@@ -638,13 +640,13 @@ internal fun BackupControls(store: Store, run: RunAction) {
         pendingPassword = ""
         if (uri != null && password.length >= 12) run("Encrypted backup saved") {
             withContext(Dispatchers.IO) {
-                val data = BackupEncryption.seal(store.backup(), password)
+                val data = BackupEncryption.seal(store.backup(Reminders.backupPreferences(context)), password)
                 requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(data) }
             }
         }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
-    Text("Backups include attendance and saved punch locations. Keep the passphrase to restore on another device.")
+    Text("Backups include attendance, reminders, and saved punch locations. Keep the passphrase to restore on another device.")
     Detail("Automatic backup", if (automatic) "Encrypted daily" else "Off")
     if (automatic) {
         val backupError = backupStatus.error
@@ -658,13 +660,13 @@ internal fun BackupControls(store: Store, run: RunAction) {
         }
         Text(backupMessage, color = if (backupError != null) Orange else Muted,
             style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { AutomaticBackup.runNow(context) }) { Text("Create backup now") }
+        OutlinedButton(onClick = { AutomaticBackup.runNow(context, store) }) { Text("Create backup now") }
     }
     OutlinedButton(onClick = { destinationChoice = "Daily backup" }) {
         Text(if (automatic) "Change daily backup settings" else "Set up encrypted daily backup")
     }
     if (automatic) TextButton(onClick = {
-        AutomaticBackup.stop(context)
+        AutomaticBackup.stop(context, store)
         automatic = false
     }) { Text("Turn off automatic backup") }
     OutlinedButton(onClick = { destinationChoice = "Save backup" }) { Text("Save encrypted backup") }
@@ -695,7 +697,7 @@ internal fun BackupControls(store: Store, run: RunAction) {
                     }
                     BackupEncryption.open(file, password)
                 }
-                store.restore(json)
+                Reminders.restorePreferences(context, store.restore(json))
                 restoreUri = null
                 Reminders.schedule(context)
             }

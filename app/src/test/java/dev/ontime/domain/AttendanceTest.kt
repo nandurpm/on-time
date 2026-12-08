@@ -194,4 +194,10 @@ class AttendanceTest {
         assertTrue(runCatching { CorrectionPolicy.validate(saturday, "Missing OUT", fiveActions) }.isFailure)
         CorrectionPolicy.validate(friday.plusMonths(1), "Missing OUT", fiveActions)
     }
+    @Test fun actualOvertimeAccountsForTheSpringClockChange() {
+        val start = java.time.ZonedDateTime.parse("2027-03-13T16:00:00-05:00[America/New_York]")
+        val end = java.time.ZonedDateTime.parse("2027-03-14T04:00:00-04:00[America/New_York]")
+        val overtime = AttendanceEngine.elapsedRegularOvertime(start, end, LocalTime.of(17, 0))
+        assertEquals(600L, overtime)
+    }
 }

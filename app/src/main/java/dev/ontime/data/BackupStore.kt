@@ -13,19 +13,26 @@ internal class BackupStore(
 ) {
     private val dao = db.records()
 
-    suspend fun backup():String = db.withTransaction {
+    suspend fun backup(reminderPreferences: Map<String, String>? = null): String = db.withTransaction {
         json.toJson(Snapshot(1,dao.allDays(),dao.profile().first(),dao.settingsNow(),dao.holidays().first(),
             dao.allLeaves(),dao.corrections().first(),dao.allEvents(),dao.revisions(),dao.metadata(),
-            dao.conflicts().first(),dao.archive().first(),dao.punchEvents()))
+            dao.conflicts().first(),dao.archive().first(),dao.punchEvents(),reminderPreferences))
     }
 
-    suspend fun restore(backup:String) = db.withTransaction {
+    suspend fun restore(backup:String): Map<String, String>? = db.withTransaction {
         require(backup.length <= MAX_BACKUP_CHARS) { "Backup exceeds the restore size limit." }
         val snapshot=requireNotNull(json.fromJson(backup,Snapshot::class.java))
         require(snapshot.version==1) { "Unsupported backup format." }
+        val owner = dao.meta("owner")
+        val backupOwner = snapshot.meta.singleOrNull()?.takeIf { it.name == "owner" }?.value
+        require(snapshot.meta.isEmpty() || backupOwner != null) { "Invalid backup owner." }
+        require(backupOwner == owner) {
+            if (backupOwner == null) "Restore this local backup from the signed-out profile."
+            else "Sign in to the account that created this backup before restoring it."
+        }
         require(dao.allDays().isEmpty() && dao.profile().first()==null && dao.allLeaves().isEmpty() &&
             dao.settingsNow().isEmpty() && dao.allEvents().isEmpty() && dao.revisions().isEmpty() &&
-            dao.corrections().first().isEmpty() && dao.meta("owner")==null) { "Restore requires a fresh local database." }
+            dao.corrections().first().isEmpty() ) { "Restore requires a fresh local database." }
         val settings = snapshot.settings.associate { it.name to it.value }
         require(settings.size == snapshot.settings.size) { "Backup contains duplicate settings." }
         validateSettings(settings)
@@ -45,6 +52,7 @@ internal class BackupStore(
         snapshot.conflicts.forEach { dao.put(it) }
         snapshot.archive.forEach { dao.put(it) }
         snapshot.days.map { LocalDate.parse(it.date).withDayOfMonth(1) }.distinct().forEach { recalculate(it) }
+        snapshot.reminderPreferences
     }
 
 }
@@ -53,5 +61,5 @@ internal const val MAX_BACKUP_CHARS = 40_000_000
 
 private data class Snapshot(val version:Int,val days:List<Day>,val profile:Profile?,val settings:List<Setting>,
     val holidays:List<Holiday>,val leave:List<Leave>,val corrections:List<Correction>,val events:List<Mutation>,
-    val revisions:List<Revision>,val meta:List<Meta>,val conflicts:List<Conflict>,val archive:List<ArchivedEdit>,val punchEvents:List<PunchEvent>?)
+    val revisions:List<Revision>,val meta:List<Meta>,val conflicts:List<Conflict>,val archive:List<ArchivedEdit>,val punchEvents:List<PunchEvent>?,val reminderPreferences:Map<String,String>?)
 

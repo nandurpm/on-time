@@ -12,6 +12,8 @@ import dev.ontime.domain.PunchShift
 import dev.ontime.domain.SECOND_SHIFT_WORK_MINUTES
 import dev.ontime.domain.SCHEDULED_SECOND_SHIFT
 import dev.ontime.domain.secondShiftFullDayTarget
+import dev.ontime.domain.holidaySwaps
+import dev.ontime.domain.withDatedSchedule
 
 internal enum class Reminder(val label: String, val defaultTime: String, val defaultEnabled: Boolean = true) {
     FIRST("Morning reminder", "08:05"), URGENT("Urgent morning reminder", "08:12"),
@@ -81,6 +83,29 @@ internal fun shouldNotify(
         Reminder.SECOND -> punchedIn && !punchedOut && secondShift
         Reminder.HOLIDAY, Reminder.LUNCH -> false
     }
+}
+
+internal val Reminder.isDeparture: Boolean
+    get() = this == Reminder.OUT || this == Reminder.SAT || this == Reminder.SECOND
+
+internal fun savedDepartureTarget(
+    kind: Reminder, day: Day?, settings: Map<String, String>, custom: String?,
+): Instant? {
+    if (!kind.isDeparture || day?.inAt == null || day.outAt != null || day.isHoliday) return null
+    if (kind == Reminder.SECOND) return secondShiftReminderInstant(day)
+    if (day.secondShift) return null
+    val date = LocalDate.parse(day.date)
+    val saturday = date.dayOfWeek == DayOfWeek.SATURDAY
+    if ((kind == Reminder.SAT) != saturday) return null
+    val saved = JsonParser.parseString(day.rules).asJsonObject.entrySet().associate { (key, value) ->
+        key to value.asString
+    }
+    val planned = settings.withDatedSchedule(date)
+    val snapshot = if (saved.isEmpty()) planned else saved
+    if (date.dayOfWeek.value !in workingDays(snapshot)) return null
+    val dated = snapshot["datedSchedule"] == "true" || settings.holidaySwaps().any { it.isWorkingOverride(date) }
+    val at = effectiveReminderTime(kind, snapshot, custom.takeUnless { dated }) ?: return null
+    return date.atTime(at).atZone(ZoneId.of(day.zone)).toInstant()
 }
 
 internal fun secondShiftTarget(inAt: Instant, breakMinutes: Int): Instant =

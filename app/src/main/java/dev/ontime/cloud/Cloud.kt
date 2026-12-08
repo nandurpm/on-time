@@ -14,6 +14,7 @@ import dev.ontime.BuildConfig
 import dev.ontime.data.Store
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import dev.ontime.data.LocalLedgers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -99,6 +100,21 @@ object Cloud {
     private val refreshLock = Mutex()
     private val message = MutableStateFlow<String?>(null)
     private val photoSession = MutableStateFlow(0L)
+    private val ledgerSession = MutableStateFlow(0L)
+    internal val localLedgerSession = ledgerSession.asStateFlow()
+
+    internal fun localAccountId(context: Context): String? =
+        Vault.get(context, "session")?.let { JSONObject(it).getString("user_id") }
+
+    private fun changeLedger(context: Context) {
+        resetProfilePhoto(context)
+        ledgerSession.update { it + 1 }
+        dev.ontime.device.Reminders.schedule(context)
+    }
+
+    internal fun syncPrefs(context: Context, account: String) = context.getSharedPreferences(
+        "cloud_progress_$account", Context.MODE_PRIVATE
+    )
     internal val profilePhotoSession = photoSession.asStateFlow()
 
     internal suspend fun profilePhoto(
@@ -136,8 +152,8 @@ object Cloud {
         prefs(c).edit().putString("status",text).apply()
         message.value = text
     }
-    fun status(context: Context): Flow<String> = combine(
-        message, Store.get(context).pendingCount, Store.get(context).blockedCount
+    fun status(context: Context, store: Store): Flow<String> = combine(
+        message, store.pendingCount, store.blockedCount
     ) { live, pending, blocked ->
         val base = live ?: prefs(context).getString("status", "Local only") ?: "Local only"
         when {
@@ -195,10 +211,6 @@ object Cloud {
                 require(password.length >= 8 && password.toByteArray(Charsets.UTF_8).size <= 72) {
                     "Use a password of at least 8 characters and at most 72 bytes."
                 }
-                // Never switch an already linked local ledger to a new cloud identity.
-                require(Store.get(context).boundAccount() == null) {
-                    "This local profile is linked to a cloud account. Sign in to that account instead."
-                }
                 val credentials = JSONObject().put("email", normalized).put("password", password)
                 val response = try {
                     JSONObject(request("/auth/v1/signup", post = credentials))
@@ -238,10 +250,10 @@ object Cloud {
         val user = session.getJSONObject("user")
         val email = user.optString("email", "").trim()
         require(email.isNotEmpty() && email != "null") { "This sign-in did not return a verified email address." }
-        Store.get(c).bindAccount(user.getString("id"))
+        LocalLedgers.open(c, user.getString("id"))
         saveSession(c,session)
         prefs(c).edit().remove("pkce").remove("pkce_at").putString("email",email).apply()
-        photoSession.update { it + 1 }
+        changeLedger(c)
         describe(c,"Sync pending")
         sync(c)
     }
@@ -265,14 +277,16 @@ object Cloud {
         val c = context.applicationContext
         scope.launch { lock.withLock {
             val token = runCatching { Vault.get(c,"session")?.let(::JSONObject)?.getString("access_token") }.getOrNull()
-            prefs(c).edit().remove("session").remove("pkce").remove("email").commit()
-            resetProfilePhoto(c)
+            check(prefs(c).edit().remove("session").remove("pkce").remove("email").commit())
+            changeLedger(c)
             WorkManager.getInstance(c).cancelUniqueWork("ontime-periodic")
             val revoked = token == null || runCatching { request("/auth/v1/logout?scope=local",token,JSONObject()) }.isSuccess
             describe(c,if(revoked) "Signed out · local records retained" else "Signed out locally · remote logout unavailable")
         } }
     }
-    fun lastSynced(context: Context): Long = prefs(context).getLong("last_synced", 0)
+    suspend fun lastSynced(context: Context): Long = withContext(Dispatchers.IO) {
+        localAccountId(context)?.let { syncPrefs(context, it).getLong("last_synced", 0) } ?: 0L
+    }
 
     suspend fun deleteAccount(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
         val token = requireNotNull(access(context)) { "Sign in to delete your cloud account." }
@@ -280,7 +294,7 @@ object Cloud {
         withContext(NonCancellable) {
             Store.get(context).detachDeletedAccount()
             prefs(context).edit().clear().commit()
-            resetProfilePhoto(context)
+            changeLedger(context)
             WorkManager.getInstance(context).cancelUniqueWork("ontime-periodic")
             describe(context,"Cloud account deleted · local records retained")
         }
@@ -326,6 +340,7 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
             try {
                 if (Cloud.access(c)==null) return@withLock Result.success()
                 val store = Store.get(c)
+                val progress = Cloud.syncPrefs(c, requireNotNull(store.boundAccount()))
                 Cloud.describe(c,"Syncing")
                 var pending = store.pending()
                 while (pending.isNotEmpty()) {
@@ -358,6 +373,11 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                                 .appendQueryParameter("record_key", "eq.$key")
                                 .build().toString()
                             val canonical = JSONArray(request(path, token)).optJSONObject(0)
+                            if (kind == "setting" && key == dev.ontime.domain.HOLIDAY_SWAPS_KEY && canonical != null &&
+                                store.mergeHolidaySwapConflict(canonical.getJSONObject("body").toString(), canonical.getLong("revision"))) {
+                                dev.ontime.device.Reminders.schedule(c)
+                                continue
+                            }
                             if (canonical == null) {
                                 store.stageConflict("missing", m.stream, "{}", 0)
                             } else {
@@ -370,7 +390,7 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                     }
                     pending = store.pending()
                 }
-                var cursor = prefs(c).getLong("cursor",0)
+                var cursor = progress.getLong("cursor",0)
                 val previousCursor = cursor
                 var conflict = false
                 suspend fun applyChange(change: JSONObject): Long {
@@ -393,13 +413,13 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                     val page = JSONArray(request("/rest/v1/attendance_changes?select=revision,kind,record_key,body&issue=is.null&revision=gt.$cursor&order=revision.asc&limit=100",Cloud.access(c)))
                     for (i in 0 until page.length()) {
                         cursor = applyChange(page.getJSONObject(i))
-                        prefs(c).edit().putLong("cursor",cursor).commit()
+                        progress.edit().putLong("cursor",cursor).commit()
                     }
                 } while (page.length()==100)
 
                 // Older clients advanced their normal cursor past unsupported admin voids.
                 // Catch up those events once, after applying newer regular records.
-                val caughtUpBefore = prefs(c).getBoolean("day_void_history_checked", false)
+                val caughtUpBefore = progress.getBoolean("day_void_history_checked", false)
                 if (!caughtUpBefore) {
                     var voidCursor = 0L
                     if (previousCursor > 0) {
@@ -411,7 +431,7 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                             for (i in 0 until page.length()) voidCursor = applyChange(page.getJSONObject(i))
                         } while (page.length() == 100)
                     }
-                    prefs(c).edit().putBoolean("day_void_history_checked", true).commit()
+                    progress.edit().putBoolean("day_void_history_checked", true).commit()
                 }
                 if (cursor != previousCursor || !caughtUpBefore) dev.ontime.device.Reminders.schedule(c)
                 val quarantined = store.archived.first().any { it.issue == "Invalid cloud record skipped" }
@@ -419,7 +439,7 @@ class SyncWorker(private val c: Context, params: WorkerParameters): CoroutineWor
                     Cloud.describe(c, if (quarantined) "Sync needs attention · archived cloud records require review"
                         else "Sync completed · edits need attention")
                 } else {
-                    prefs(c).edit().putLong("last_synced", System.currentTimeMillis()).apply()
+                    progress.edit().putLong("last_synced", System.currentTimeMillis()).apply()
                     Cloud.describe(c,"Synced · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
                 }
                 Result.success()

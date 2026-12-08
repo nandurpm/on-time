@@ -28,7 +28,7 @@ jobs:
       - name: Install Android SDK 35
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug --stacktrace
+      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --stacktrace
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ON-TIME-debug
@@ -73,4 +73,5 @@ jobs:
           arch: x86_64
           script: >-
             ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.ontime.ui.NotificationPermissionGateTest &&
-            ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ontime.ui.NotificationPermissionGateTest
+            ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ontime.ui.NotificationPermissionGateTest &&
+            bash tools/verify_seeded_upgrade.sh

@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import dev.ontime.cloud.Cloud
 import dev.ontime.data.*
 import dev.ontime.device.AvailableUpdateNotice
@@ -94,16 +95,38 @@ class MainActivity : FragmentActivity() {
         consumeShortcut(intent)
         UpdateAlerts.schedule(this)
         dev.ontime.device.HolidayReviewWorker.schedule(this)
-        val store = Store.get(this)
         androidx.work.WorkManager.getInstance(this).cancelUniqueWork("on-time-monthly-report")
         Cloud.sync(this)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            dev.ontime.reports.removeExpiredSharedReports(applicationContext)
+        }
         setContent {
-            val settings by store.settings.collectAsState(initial = emptyMap())
-            OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {
-                val background = Paper.toArgb()
-                val lightBars = Paper.luminance() > .5f
-                SideEffect { applyWindowColors(background, lightBars) }
-                App(this, store, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
+            val generation by Cloud.localLedgerSession.collectAsState()
+            key(generation) {
+                val loaded by produceState<Result<Store>?>(null) {
+                    value = try {
+                        Result.success(Store.get(this@MainActivity))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+                val selected = loaded?.getOrNull()
+                if (selected == null) {
+                    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                        if (loaded == null) CircularProgressIndicator()
+                        else Text("ON TIME could not open this profile. Restart the app to retry.")
+                    }
+                } else {
+                    val settings by selected.settings.collectAsState(initial = emptyMap())
+                    OnTimeTheme(dynamicColors = settings["dynamicColors"] == "true", appearance = settings["appearance"]) {
+                        val background = Paper.toArgb()
+                        val lightBars = Paper.luminance() > .5f
+                        SideEffect { applyWindowColors(background, lightBars) }
+                        App(this, selected, settings, updateRequest, punchRequest, noticeForeground, noticeOpen)
+                    }
+                }
             }
         }
     }

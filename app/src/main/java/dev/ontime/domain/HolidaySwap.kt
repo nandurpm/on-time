@@ -61,3 +61,18 @@ internal fun Map<String, String>.withDatedSchedule(date: LocalDate): Map<String,
         mapOf("workingDays" to weekdays, "saturdayEnd" to "17:00", "saturdayOtStart" to "17:00")
     }
 }
+
+/** Merge by working Sunday, rejecting divergent edits of one swap and overlaps between swaps. */
+internal fun mergeHolidaySwaps(base: String, local: String, remote: String): String {
+    val before = decodeHolidaySwaps(base).associateBy { it.sunday }
+    val ours = decodeHolidaySwaps(local).associateBy { it.sunday }
+    val theirs = decodeHolidaySwaps(remote).associateBy { it.sunday }
+    return encodeHolidaySwaps((before.keys + ours.keys + theirs.keys).mapNotNull { date ->
+        when {
+            ours[date] == theirs[date] -> ours[date]
+            ours[date] == before[date] -> theirs[date]
+            theirs[date] == before[date] -> ours[date]
+            else -> error("Both devices changed the swap for $date.")
+        }
+    })
+}

@@ -5,6 +5,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
 enum class DayStatus { BLOCKED, OPEN, ABSENT, FULL_DAY, HALF_DAY, EXTRA_WORK }
@@ -114,9 +115,10 @@ object AttendanceEngine {
         used: MonthlyUsage = MonthlyUsage(), policy: AttendancePolicy = AttendancePolicy(),
         holiday: Boolean = false, permission: Permission? = null, extra: ExtraWork? = null,
         shift: PunchShift? = null, elapsed: Duration? = null, overnight: Boolean = false,
-        scheduledSecondShift: Boolean = true, wholeHourOvertime: Boolean = true
+        scheduledSecondShift: Boolean = true, wholeHourOvertime: Boolean = true,
+        regularOvertimeMinutes: Long? = null
     ): DayResult {
-        require(end == null || overnight || end >= start) { "Punch Out must follow Punch In." }
+        require(end == null || (elapsed?.let { !it.isNegative } ?: (overnight || end >= start))) { "Punch Out must follow Punch In." }
         fun creditedOvertime(minutes: Long, minimum: Int = 0): Long = when {
             minutes < minimum -> 0
             wholeHourOvertime -> minutes / 60 * 60
@@ -183,10 +185,15 @@ object AttendanceEngine {
         val present = if (secondShift) (overnight || end > policy.secondShiftEnd) && (!policy.requireShiftEnd || departureCovered)
             else (!late || allowance != null) && departureCovered
         val otFrom = maxOf(start, if (saturday) policy.saturdayOtStart else policy.weekdayEnd)
-        val ot = (Duration.between(otFrom, end).toMinutes() + if (overnight) 1440 else 0).coerceAtLeast(0)
+        val ot = (regularOvertimeMinutes ?: (Duration.between(otFrom, end).toMinutes() + if (overnight) 1440 else 0)).coerceAtLeast(0)
         val minimum = if (saturday) policy.saturdayOtMinimum else policy.weekdayOtMinimum
         return DayResult(if (present) DayStatus.FULL_DAY else DayStatus.HALF_DAY, late, worked,
             creditedOvertime(ot, minimum), allowance, applied, secondShift)
+    }
+
+    internal fun elapsedRegularOvertime(start: ZonedDateTime, end: ZonedDateTime, threshold: LocalTime): Long {
+        val scheduled = start.toLocalDate().atTime(threshold).atZone(start.zone).toInstant()
+        return Duration.between(maxOf(start.toInstant(), scheduled), end.toInstant()).toMinutes()
     }
 
     fun usageBefore(date: LocalDate, history: Map<LocalDate, DayResult>): MonthlyUsage =
@@ -207,21 +214,34 @@ object LeaveLedger {
     fun casualRemaining(date: LocalDate, entries: List<LeaveEntry>, annual: Double = 15.0): Double =
         annual - entries.filter { it.kind == LeaveKind.CL && it.date.year == date.year && it.date <= date }.sumOf { it.days }
 
-    /** Apply debits to eligible credits in earliest-expiry order at the time of use. */
+    data class CompBalance(val remaining: Double, val unfundedDates: Set<LocalDate>)
+
     fun compRemaining(date: LocalDate, credits: List<CompCredit>, entries: List<LeaveEntry>): Double {
+        val result = reconcileCompOff(date, credits, entries)
+        require(result.unfundedDates.isEmpty()) { "C-OFF balance insufficient on ${result.unfundedDates.first()}." }
+        return result.remaining
+    }
+
+    /** Reserve whole leave entries in work-date order, using credits with the earliest expiry first. */
+    fun reconcileCompOff(date: LocalDate, credits: List<CompCredit>, entries: List<LeaveEntry>): CompBalance {
         val ordered = credits.sortedWith(compareBy({ it.validThrough ?: LocalDate.MAX }, { it.earned }))
         val balance = ordered.map { it.days }.toMutableList()
         fun eligible(i: Int, day: LocalDate) = ordered[i].earned <= day && (ordered[i].validThrough ?: LocalDate.MAX) >= day
+        val unfunded = linkedSetOf<LocalDate>()
         for (entry in entries.filter { it.kind == LeaveKind.C_OFF && it.date <= date }.sortedBy { it.date }) {
+            val available = ordered.indices.filter { eligible(it, entry.date) }
+            if (available.sumOf { balance[it] } + 1e-9 < entry.days) {
+                unfunded += entry.date
+                continue
+            }
             var debit = entry.days
-            for (i in ordered.indices.filter { eligible(it, entry.date) }) {
+            for (i in available) {
                 val amount = minOf(debit, balance[i])
                 balance[i] -= amount
                 debit -= amount
             }
-            require(debit <= 1e-9) { "C-OFF balance insufficient on ${entry.date}." }
         }
-        return ordered.indices.filter { eligible(it, date) }.sumOf { balance[it] }
+        return CompBalance(ordered.indices.filter { eligible(it, date) }.sumOf { balance[it] }, unfunded)
     }
 }
 

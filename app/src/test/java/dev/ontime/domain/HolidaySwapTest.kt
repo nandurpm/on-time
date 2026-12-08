@@ -44,4 +44,16 @@ class HolidaySwapTest {
         assertEquals(emptyList<HolidaySwap>(), mapOf(HOLIDAY_SWAPS_KEY to "invalid").holidaySwaps())
         assertEquals(regular, regular.withDatedSchedule(sunday))
     }
+    @Test fun reconcilesIndependentCalendarChangesAndRejectsAnOverlap() {
+        val sunday = LocalDate.parse("2026-12-06")
+        val first = HolidaySwap(sunday, sunday.plusDays(1), false)
+        val second = HolidaySwap(sunday.plusWeeks(1), sunday.plusDays(8), true)
+        val local = encodeHolidaySwaps(listOf(first))
+        assertEquals(listOf(first, second),
+            decodeHolidaySwaps(mergeHolidaySwaps("", local, encodeHolidaySwaps(listOf(second)))))
+        val overlapping = second.copy(holiday = first.holiday)
+        assertTrue(runCatching {
+            mergeHolidaySwaps("", local, encodeHolidaySwaps(listOf(overlapping)))
+        }.isFailure)
+    }
 }

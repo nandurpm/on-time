@@ -144,4 +144,25 @@ class ReportTest {
         assertTrue(String(files.getValue("xl/styles.xml")).contains("wrapText=\"1\""))
         assertTrue(String(files.getValue("xl/_rels/workbook.xml.rels")).contains("relationships/styles"))
     }
+    @Test fun independentlySavedCompOffUsesOneCreditAndFlagsTheUnfundedDate() {
+        val earned = LocalDate.parse("2026-11-01")
+        val earlier = earned.plusDays(1)
+        val later = earned.plusDays(2)
+        val profile = Ledger(listOf(Day(earned.toString(), coffHalfDays = 1)), Profile(), emptyList(),
+            listOf(Leave(later.toString(), "C-OFF", 1), Leave(earlier.toString(), "C-OFF", 1)),
+            emptyList(), mapOf("includePaidLeave" to "true"))
+        val report = PeriodReport(profile, earlier, later, later)
+        assertEquals(0.5, report.leaveDays("C-OFF"), 0.0)
+        assertTrue(report.rows.last().unfundedCompOff)
+        assertEquals(0.5, report.creditedDays, 0.0)
+        assertEquals(0.0, report.coffRemaining!!, 0.0)
+    }
+
+    @Test fun denominatorStartsWhenAttendanceTrackingStarts() {
+        val start = LocalDate.parse("2026-11-02")
+        val install = start.plusDays(2)
+        val ledger = Ledger(emptyList(), Profile(), emptyList(), emptyList(), emptyList(), emptyMap(), install)
+        val report = PeriodReport(ledger, start, install, install)
+        assertEquals(listOf(install), report.scheduled.map { it.date })
+    }
 }

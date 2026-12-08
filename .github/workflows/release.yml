@@ -67,6 +67,10 @@ on:
         description: 'Enable ordinary Firebase notifications for a signed production-style candidate; no diagnostic screen'
         type: boolean
         default: false
+      firebase_broadcast:
+        description: 'Enroll this published build in public announcements after isolated push verification'
+        type: boolean
+        default: false
       firebase_smoke:
         description: 'Enable Firebase for a signed single-device candidate only'
         type: boolean
@@ -86,7 +90,7 @@ jobs:
       SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
       FIREBASE_SMOKE: ${{ inputs.firebase_smoke == true }}
       FIREBASE_FOR_PUBLIC_BUILD: ${{ inputs.firebase_notifications == true || github.event_name == 'push' || inputs.publish == true }}
-      FIREBASE_BROADCAST_ENABLED: 'false'
+      FIREBASE_BROADCAST_ENABLED: ${{ inputs.firebase_broadcast == true }}
     steps:
       - name: Validate Firebase build mode and client configuration
         env:
@@ -97,6 +101,9 @@ jobs:
           PUBLISH_REQUESTED: ${{ inputs.publish == true }}
         run: |
           set -euo pipefail
+          if [[ "$FIREBASE_BROADCAST_ENABLED" == true && ( "$PUBLISH_REQUESTED" != true || "$FIREBASE_SMOKE" == true ) ]]; then
+            echo '::error::Public announcement enrollment requires an explicit publication dispatch without smoke mode'; exit 1
+          fi
           if [[ "$FIREBASE_SMOKE" == true && ( "$GITHUB_EVENT_NAME" != workflow_dispatch || "$PUBLISH_REQUESTED" == true || "$FIREBASE_FOR_PUBLIC_BUILD" == true ) ]]; then
             echo '::error::Select either an isolated Firebase smoke build or an ordinary Firebase candidate; smoke can never publish'; exit 1
           fi
