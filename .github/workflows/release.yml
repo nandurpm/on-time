@@ -225,11 +225,29 @@ jobs:
               raise SystemExit("APK diagnostic visibility does not match the selected build mode")
           print("Verified Firebase configuration mode and diagnostic screen policy.")
           PY
-      - name: Transfer unsigned APK to signing job
+      - name: Prepare release notes from the checked-out revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          history="$GITHUB_SHA"
+          if previous_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' 2>"$RUNNER_TEMP/ontime-notes-error"); then
+            history="refs/tags/$previous_tag..$GITHUB_SHA"
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/ontime-notes-error"; then
+            cat "$RUNNER_TEMP/ontime-notes-error" >&2
+            exit 1
+          fi
+          {
+            printf '## Changes in ON TIME %s\n\n' "${RELEASE_TAG#v}"
+            git log --no-merges --max-count=20 --format='- %s' "$history" --
+          } > app/build/outputs/apk/release/release-notes.md
+      - name: Transfer unsigned APK and release notes to signing job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ON-TIME-unsigned
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/release/release-notes.md
           if-no-files-found: error
           retention-days: 1
 
@@ -256,7 +274,6 @@ jobs:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-          GH_TOKEN: ${{ github.token }}
           MINIMUM_SUPPORTED_VERSION: ${{ vars.MINIMUM_SUPPORTED_VERSION }}
           FORCE_UPDATE: ${{ vars.FORCE_UPDATE }}
         run: |
@@ -290,9 +307,8 @@ jobs:
           (( min_code <= EXPECTED_VERSION_CODE )) || exit 1
           force="${FORCE_UPDATE:-false}"
           [[ "$force" == true || "$force" == false ]] || exit 1
-          notes=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f "tag_name=$RELEASE_TAG" -f "target_commitish=$GITHUB_SHA" --jq '.body')
-          printf '%s\n' "$notes" > release-notes.md
+          cp unsigned/release-notes.md release-notes.md
+          notes=$(cat release-notes.md)
           jq -n --arg version "${RELEASE_TAG#v}" --argjson code "$EXPECTED_VERSION_CODE" \
             --arg min "$min_version" --argjson minCode "$min_code" --argjson force "$force" \
             --arg notes "$notes" --arg apk "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/ON-TIME.apk" \
