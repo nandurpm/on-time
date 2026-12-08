@@ -98,6 +98,9 @@ fun DeviceSettings(section: String) {
                     val end = todayRecord?.takeIf { it.outAt == null }?.let(::secondShiftReminderInstant)
                     Text(end?.atZone(workZone)?.format(dev.ontime.ui.clockFormatFor(context)) ?: "After Punch In",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
+                } else if (kind == Reminder.LUNCH) {
+                    Text(LUNCH_TIME.format(dev.ontime.ui.clockFormatFor(context)),
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
                 } else TextButton(onClick = {
                     TimePickerDialog(context, { _, hour, minute ->
                         val picked = LocalTime.of(hour, minute)
@@ -168,12 +171,16 @@ internal fun ReminderHealthNotice(showHealthy: Boolean = false) {
             blocked.size == channels.size -> "Android has blocked all enabled reminder channels." to true
             "urgent" in blocked -> "Android has blocked the Urgent reminders channel." to true
             "reminders" in blocked -> "Android has blocked the Attendance reminders channel." to true
+            "lunch" in blocked -> "Android has blocked the Lunch reminder channel." to true
             "urgent" in channels && manager?.getNotificationChannel("urgent")?.let {
                 it.sound == null || it.importance < NotificationManager.IMPORTANCE_DEFAULT
             } == true -> "Urgent reminders are silent in Android settings." to true
             "reminders" in channels && manager?.getNotificationChannel("reminders")?.let {
                 it.sound == null || it.importance < NotificationManager.IMPORTANCE_DEFAULT
             } == true -> "Attendance reminders are silent in Android settings." to true
+            "lunch" in channels && manager?.getNotificationChannel("lunch")?.let {
+                it.sound == null || it.importance < NotificationManager.IMPORTANCE_DEFAULT
+            } == true -> "Lunch reminders are silent in Android settings." to true
             else -> "Reminder notifications are allowed" to false
         }
     }

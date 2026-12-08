@@ -35,3 +35,15 @@ A same-day departure before normal shift end is **Absent** for this flow. At or 
 - On a holiday or a day configured as non-working (Sunday by default), choose **OT** or **C-OFF** at Punch In. If you select OT, eligible time is measured from Punch In, with configured breaks deducted. C-OFF follows the configured conversion rules; it is not also OT.
 - **CL** means casual leave, **C-OFF** means compensatory leave, and **LOP** means loss of pay. Leave recorded in the app is not approval from an employer.
 - Punch corrections need a reason. The current limit is five per account per India-time calendar month; a cloud correction can still be rejected when offline edits exceed the server quota.
+
+## Lunch reminder
+
+After a punch-in is saved on the device, ON TIME schedules one lunch notification
+for 12:55 PM in the configured work time zone. There is no notification without
+a same-day punch-in by lunchtime. Monday through Saturday use six Tamil messages;
+a Sunday with a recorded punch uses English, including an OT or C-OFF workday.
+This does not change the schedule, attendance calculation, or break deductions.
+
+The Lunch reminder switch and Android notification permission must be on.
+Android can delay delivery if exact alarms are unavailable. To avoid stale
+notifications, ON TIME stops trying once 15 minutes have passed.
