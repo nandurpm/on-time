@@ -24,7 +24,20 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     val days = dao.days()
     val profile = dao.profile().map { it ?: Profile() }
     val settings = dao.settings().map { rows -> rows.associate { it.name to it.value } }
-    val holidays = dao.holidays()
+    val calendarHolidays = dao.holidays()
+    val holidays = calendarHolidays.combine(settings) { rows, values ->
+        val swaps = values.holidaySwaps()
+        if (swaps.isEmpty()) rows else {
+            val working = swaps.flatMap { swap -> swap.affected.filter(swap::isWorkingOverride) }
+                .map(LocalDate::toString).toSet()
+            val holidays = rows.filterNot { it.date in working }.associateBy { it.date }.toMutableMap()
+            swaps.forEach { swap ->
+                val date = swap.holiday.toString()
+                if (holidays[date]?.enabled != true) holidays[date] = Holiday(date, "Company holiday (swap)")
+            }
+            holidays.values.sortedBy { it.date }
+        }
+    }
     val leave = dao.leaves().combine(settings) { rows, values -> rows.filterNot { it.isCancelled(values) } }
     val corrections = dao.corrections()
     val pendingCount = dao.count()
@@ -87,6 +100,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         zone(next)
         policy(next, LocalDate.of(2026, 1, 2))
         policy(next, LocalDate.of(2026, 1, 3))
+        if (key == HOLIDAY_SWAPS_KEY) require(encodeHolidaySwaps(decodeHolidaySwaps(value)) == value)
         if (key == "annualCL") require(value.toDouble().let { it.isFinite() && it >= 0 })
         if (key == "coffExpiryDays") require(value.isEmpty() || value.toLong() in 1..36500)
         if (key == "coffMinutesPerDay") require(value.isEmpty() || value.toInt() > 0)
@@ -97,6 +111,43 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val row = Setting(key, value)
         dao.put(row)
         enqueue("setting", key, row)
+    }
+
+    private suspend fun checkUnrecordedSwapDates(dates: Set<LocalDate>, values: Map<String, String>) {
+        val today = at(clock.millis(), zone(values)).toLocalDate()
+        require(dates.all { it >= today }) { "A holiday swap cannot change past dates." }
+        val leaves = activeLeaves().map { it.date }.toSet()
+        for (date in dates) {
+            require(dao.day(date.toString()) == null && date.toString() !in leaves) {
+                "A holiday swap cannot change a date with recorded punches or leave."
+            }
+        }
+    }
+
+    internal suspend fun saveHolidaySwap(swap: HolidaySwap) = db.withTransaction {
+        val values = config()
+        val swaps = values.holidaySwaps()
+        val updated = swaps + swap
+        val encoded = encodeHolidaySwaps(updated)
+        checkUnrecordedSwapDates(swap.affected, values)
+        require(swap.holiday.dayOfWeek.value in values.scheduledWorkdays()) {
+            "Choose a normally scheduled workday as the replacement holiday."
+        }
+        setting(HOLIDAY_SWAPS_KEY, encoded)
+    }
+
+    internal suspend fun removeHolidaySwap(sunday: LocalDate) = db.withTransaction {
+        val values = config()
+        val swaps = values.holidaySwaps()
+        val swap = requireNotNull(swaps.firstOrNull { it.sunday == sunday }) { "Holiday swap no longer exists." }
+        checkUnrecordedSwapDates(swap.affected, values)
+        setting(HOLIDAY_SWAPS_KEY, encodeHolidaySwaps(swaps - swap))
+    }
+
+    private suspend fun isHoliday(date: LocalDate, values: Map<String, String>): Boolean {
+        val swaps = values.holidaySwaps()
+        if (swaps.any { it.isWorkingOverride(date) }) return false
+        return swaps.any { it.holiday == date } || dao.holiday(date.toString())?.enabled == true
     }
 
     suspend fun setHoliday(date:String,name:String,greeting:String="",enabled:Boolean=true) = db.withTransaction {
@@ -124,7 +175,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
     private suspend fun newDay(date:LocalDate,stamp:Long,v:Map<String,String>):Day {
         // Snapshot the policy that applies to this work date, including the timezone.
         return Day(date=date.toString(),inAt=stamp,zone=zone(v).id,
-            rules=json.toJson(withCurrentDeparturePolicy(v.filterKeys { it in policyKeys }) + (wholeHourOvertimeKey to "true")),isHoliday=dao.holiday(date.toString())?.enabled==true)
+            rules=json.toJson(withCurrentDeparturePolicy(v.withDatedSchedule(date).filterKeys { it in policyKeys }) + (wholeHourOvertimeKey to "true")),isHoliday=isHoliday(date,v))
     }
     private fun encode(fix:Fix?):String? = fix?.let {
         require(it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 && it.accuracy.isFinite() && it.accuracy>=0)
@@ -141,7 +192,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         require(dao.day(date.toString())==null) { "Punch In already recorded." }
         require(activeLeaves().none { it.date==date.toString() && it.halfDays==2 }) { "A full-day leave is recorded for today." }
         val day = newDay(date, now, v)
-        val policy = policy(v, date)
+        val policy = policy(v.withDatedSchedule(date), date)
         val special = day.isHoliday || date.dayOfWeek !in policy.workingDays
         val arrival = at(now, zone(v)).toLocalTime()
         val cutoff = punchInCutoff(policy.latestStart)
@@ -312,9 +363,10 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
         val target=LocalDate.parse(date)
         require(type in setOf("CL","C-OFF","LOP") && halfDays in 1..2)
         val day=dao.day(date)
-        val rules = day?.let { json.fromJson<Map<String, String>>(it.rules, settingsType) } ?: config()
+        val values = config()
+        val rules = day?.let { json.fromJson<Map<String, String>>(it.rules, settingsType) } ?: values.withDatedSchedule(target)
         val workPolicy = policy(rules, target)
-        val holiday = day?.isHoliday ?: (dao.holiday(date)?.enabled == true)
+        val holiday = day?.isHoliday ?: isHoliday(target, values)
         require(!holiday && target.dayOfWeek in workPolicy.workingDays) {
             "Leave can only be recorded on a scheduled workday."
         }

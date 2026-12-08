@@ -1,5 +1,6 @@
 package dev.ontime.reports
 
+import dev.ontime.domain.withDatedSchedule
 import dev.ontime.data.*
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -88,7 +89,7 @@ internal data class PeriodReport(val ledger: Ledger, val start: LocalDate, val e
     val rows = generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }.map { date ->
         val key = date.toString()
         val day = byDate[key]
-        val rules = if (day == null) ledger.settings else gson.fromJson<Map<String,String>>(day.rules,ruleType)
+        val rules = if (day == null) ledger.settings.withDatedSchedule(date) else gson.fromJson<Map<String,String>>(day.rules,ruleType)
         val holiday = if (day == null) holidays[key] else if (day.isHoliday) holidays[key] ?: Holiday(key,"Holiday") else null
         DailyLine(date, holiday == null && date.dayOfWeek.value in ledger.workingDays(rules), holiday, day, leaves[key],rules)
     }.toList()

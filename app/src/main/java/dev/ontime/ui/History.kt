@@ -1,5 +1,6 @@
 package dev.ontime.ui
 
+import dev.ontime.domain.withDatedSchedule
 import android.app.TimePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,7 +75,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val byDate = remember(all) { all.associateBy { it.date } }
     val holidayMap = remember(holidays) { holidays.filter { it.enabled }.associateBy { it.date } }
     val leaveMap = remember(leaves) { leaves.groupBy { it.date } }
-    val workdays = (settings["workingDays"] ?: "1,2,3,4,5,6").split(",").map(String::trim)
+    fun workdays(date: LocalDate) = (settings.withDatedSchedule(date)["workingDays"] ?: "1,2,3,4,5,6").split(",").map(String::trim)
     val dates = (1..month.lengthOfMonth()).map { month.atDay(it) }
     val trackingStart = remember(installedOn, all, leaves) {
         val earliestRecord = all.minOfOrNull { it.date }
@@ -85,7 +86,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         val key = date.toString()
         if (byDate[key]?.status == "ABSENT") return true
         return date < today && key >= trackingStart && key !in byDate && key !in leaveMap && key !in holidayMap &&
-            date.dayOfWeek.value.toString() in workdays
+            date.dayOfWeek.value.toString() in workdays(date)
     }
     fun label(date: LocalDate): String {
         val key = date.toString()
@@ -95,7 +96,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             record != null -> human(record.status)
             !leaveMap[key].isNullOrEmpty() -> leaveMap[key].orEmpty().joinToString { it.type }
             key in holidayMap -> holidayMap.getValue(key).name
-            date.dayOfWeek.value.toString() !in workdays -> "Weekly off"
+            date.dayOfWeek.value.toString() !in workdays(date) -> "Weekly off"
             isAbsent(date) -> "Absent"
             else -> "No entry"
         }
@@ -116,7 +117,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
             day?.inAt != null -> green
             key in holidayMap -> rose
             !leaveMap[key].isNullOrEmpty() -> blue
-            date.dayOfWeek.value.toString() !in workdays -> purple
+            date.dayOfWeek.value.toString() !in workdays(date) -> purple
             else -> null
         }
     }
@@ -132,7 +133,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                 "Half-day" -> d?.status?.contains("HALF", true) == true
                 "Leave" -> key in leaveMap
                 "Holiday" -> key in holidayMap
-                "Weekly off" -> date.dayOfWeek.value.toString() !in workdays && key !in holidayMap
+                "Weekly off" -> date.dayOfWeek.value.toString() !in workdays(date) && key !in holidayMap
                 "C-OFF" ->
                     d?.extraWork == "C-OFF" || leaveMap[key].orEmpty().any { it.type == "C-OFF" }
                 "Absent" -> isAbsent(date)
@@ -141,7 +142,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
                     isAbsent(date) || d != null ||
                         key in holidayMap ||
                         key in leaveMap ||
-                        date.dayOfWeek.value.toString() !in workdays
+                        date.dayOfWeek.value.toString() !in workdays(date)
             }
         }
     val chosen = LocalDate.parse(selected)
@@ -173,7 +174,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
     val halfDayWorked = rec?.status == "HALF_DAY"
     val selectedWorkdays = rec?.let {
         JSONObject(it.rules).optString("workingDays", "1,2,3,4,5,6").split(",").map(String::trim)
-    } ?: workdays
+    } ?: workdays(chosen)
     val workdayForLeave = !(rec?.isHoliday ?: (selected in holidayMap)) &&
         chosen.dayOfWeek.value.toString() in selectedWorkdays
     val canRecordLeave = workdayForLeave && recordedLeave.isEmpty() && (rec == null || halfDayWorked)
@@ -543,7 +544,7 @@ fun History(store: Store, settings: Map<String, String>, zone: ZoneId, run: RunA
         val defaults = dev.ontime.domain.AttendancePolicy()
         val savedRules = rec?.let { JSONObject(it.rules) }
         fun shiftTime(key: String, default: LocalTime): LocalTime {
-            val value = if (savedRules != null) savedRules.optString(key, default.toString()) else settings[key]
+            val value = if (savedRules != null) savedRules.optString(key, default.toString()) else settings.withDatedSchedule(chosen)[key]
             return value?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: default
         }
         val arrivalDefault = shiftTime(if (saturday) "saturdayStart" else "weekdayStart", defaults.start)

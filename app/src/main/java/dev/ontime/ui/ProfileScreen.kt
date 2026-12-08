@@ -66,6 +66,7 @@ fun ProfileScreen(
 ) {
     val profile by store.profile.collectAsState(initial = Profile())
     val holidays by store.holidays.collectAsState(initial = emptyList())
+    val calendarHolidays by store.calendarHolidays.collectAsState(initial = emptyList())
     val cloudState by
         remember(activity) { Cloud.status(activity) }.collectAsState(initial = "Local storage")
     var section by rememberSaveable { mutableStateOf("") }
@@ -232,6 +233,7 @@ fun ProfileScreen(
                                     style = MaterialTheme.typography.bodySmall, color = Muted)
                                 val calendarToday = LocalDate.now(runCatching { ZoneId.of(settings["timezone"] ?: "Asia/Kolkata") }
                                     .getOrDefault(ZoneId.of("Asia/Kolkata")))
+                                HolidaySwapControls(store, settings, calendarToday, run)
                                 val reviewYear = if (calendarToday.monthValue >= 10) calendarToday.year + 1 else calendarToday.year
                                 if (needsHolidayReview(reviewYear, holidays)) {
                                     Text("Review the $reviewYear work calendar. Import public holidays or add your company dates.",
@@ -255,7 +257,7 @@ fun ProfileScreen(
                                 ) {
                                     Text("Add holiday")
                                 }
-                                holidays
+                                calendarHolidays
                                     .sortedBy { it.date }
                                     .forEach { h ->
                                         Row(Modifier.fillMaxWidth()) {

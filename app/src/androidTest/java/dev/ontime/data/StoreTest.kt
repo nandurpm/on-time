@@ -319,6 +319,48 @@ class StoreTest {
         Assert.assertTrue(store.days.first().isEmpty())
     }
 
+    @Test fun holidaySwapSchedulesOnlyItsDatesAndDoesNotChargeLeave() = runBlocking {
+        val sunday = LocalDate.parse("2026-12-06")
+        val holiday = LocalDate.parse("2026-12-09")
+        val plan = dev.ontime.domain.HolidaySwap(sunday, holiday, extendSaturday = true)
+        store.saveHolidaySwap(plan)
+        Assert.assertTrue(store.holidays.first().any { it.date == holiday.toString() && it.enabled })
+        Assert.assertTrue(runCatching { store.recordLeave(holiday.toString(), "CL", 2) }.isFailure)
+        Assert.assertTrue(store.leave.first().isEmpty())
+        current = LocalDateTime.parse("2026-12-05T08:15")
+        store.punchIn()
+        current = LocalDateTime.parse("2026-12-05T17:00")
+        store.punchOut()
+        val saturdayRecord = store.days.first().first { it.date == "2026-12-05" }
+        Assert.assertEquals("FULL_DAY", saturdayRecord.status)
+        Assert.assertEquals(0, saturdayRecord.otMinutes)
+        Assert.assertTrue(saturdayRecord.rules.contains("\"saturdayEnd\":\"17:00\""))
+        Assert.assertTrue(runCatching { store.removeHolidaySwap(sunday) }.isFailure)
+        current = LocalDateTime.parse("2026-12-06T08:15")
+        store.punchIn()
+        current = LocalDateTime.parse("2026-12-06T15:30")
+        store.punchOut()
+        val sundayRecord = store.days.first().first { it.date == "2026-12-06" }
+        Assert.assertEquals("FULL_DAY", sundayRecord.status)
+        Assert.assertTrue(sundayRecord.extraWork.isEmpty())
+        Assert.assertEquals(0, sundayRecord.otMinutes)
+        current = LocalDateTime.parse("2026-12-09T08:15")
+        Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
+        current = LocalDateTime.parse("2026-12-13T08:15")
+        Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
+    }
+
+    @Test fun unrecordedHolidaySwapCanBeRemovedWithoutRemovingAnExistingHoliday() = runBlocking {
+        val sunday = LocalDate.parse("2026-12-06")
+        val holiday = LocalDate.parse("2026-12-09")
+        store.setHoliday(holiday.toString(), "Existing holiday")
+        store.saveHolidaySwap(dev.ontime.domain.HolidaySwap(sunday, holiday, extendSaturday = false))
+        store.removeHolidaySwap(sunday)
+        Assert.assertTrue(store.holidays.first().any { it.date == holiday.toString() && it.name == "Existing holiday" && it.enabled })
+        current = LocalDateTime.parse("2026-12-06T08:15")
+        Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
+    }
+
     @Test fun sundayClassificationSurvivesUntilPunchOut() = runBlocking {
         current = LocalDateTime.parse("2026-12-06T14:15")
         Assert.assertTrue(runCatching { store.punchIn() }.isFailure)
