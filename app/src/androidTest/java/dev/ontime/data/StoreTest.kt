@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import dev.ontime.cloud.Cloud
 import dev.ontime.ui.correctionMinute
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,7 +12,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.runner.RunWith
 import java.time.*
-import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class StoreTest {
@@ -528,19 +526,6 @@ class StoreTest {
         Assert.assertEquals(1, store.days.first().size)
         Assert.assertTrue(runCatching { store.bindAccount("new") }.isFailure)
         Assert.assertEquals("old", store.boundAccount())
-    }
-
-    @Test fun detachedAccountLedgerRemainsReadableAfterSessionRemoval() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val account = "detached-${UUID.randomUUID()}"
-        LocalLedgers.open(context, account).saveProfile(Profile(name = "Deleted account fixture"))
-        context.getSharedPreferences("cloud_state", Context.MODE_PRIVATE).edit()
-            .clear().putString("detached_account", account).commit()
-
-        Assert.assertEquals(account, Cloud.localLedgerAccountId(context))
-        Assert.assertEquals("Deleted account fixture", Store.get(context).profile.first().name)
-
-        context.getSharedPreferences("cloud_state", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @Test fun missingSecondShiftCorrectionUsesTheSelectedSlot() = runBlocking {

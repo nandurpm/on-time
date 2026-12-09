@@ -63,6 +63,9 @@ internal object Vault {
     }
 }
 
+internal fun selectLocalLedgerAccount(sessionAccount: String?, detachedAccount: String?): String? =
+    sessionAccount ?: detachedAccount
+
 internal class CloudError(val statusCode: Int, val reason: String? = null) :
     IOException("Cloud request failed (HTTP $statusCode)")
 private fun request(path: String, token: String? = null, post: JSONObject? = null): String {
@@ -108,7 +111,7 @@ object Cloud {
 
     /** A deleted account can remain locally readable without restoring cloud access. */
     internal fun localLedgerAccountId(context: Context): String? =
-        localAccountId(context) ?: prefs(context).getString("detached_account", null)
+        selectLocalLedgerAccount(localAccountId(context), prefs(context).getString("detached_account", null))
 
     private fun changeLedger(context: Context) {
         resetProfilePhoto(context)
