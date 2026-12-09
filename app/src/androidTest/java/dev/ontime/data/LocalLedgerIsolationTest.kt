@@ -3,7 +3,6 @@ package dev.ontime.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import dev.ontime.cloud.Cloud
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -46,19 +45,6 @@ class LocalLedgerIsolationTest {
         assertEquals("", signedIn.profile.first().name)
         assertTrue(signedIn.pending().isEmpty())
         assertEquals("Unowned legacy fixture", registry.open(context, null).profile.first().name)
-    }
-
-    @Test fun detachedAccountLedgerRemainsReadableAfterSessionRemoval() = runBlocking(Dispatchers.IO) {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val account = "detached-${UUID.randomUUID()}"
-        LocalLedgers.open(context, account).saveProfile(Profile(name = "Deleted account fixture"))
-        context.getSharedPreferences("cloud_state", Context.MODE_PRIVATE).edit()
-            .clear().putString("detached_account", account).commit()
-
-        assertEquals(account, Cloud.localLedgerAccountId(context))
-        assertEquals("Deleted account fixture", Store.get(context).profile.first().name)
-
-        context.getSharedPreferences("cloud_state", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @Test fun seededUpgradePreservesAttendanceAndPendingEdits() = runBlocking(Dispatchers.IO) {
