@@ -26,5 +26,5 @@ internal data class UpdatePolicy(
 
     fun requiresUpdate(installed: UpdateVersion, installedCode: Long): Boolean =
         version > installed && code > installedCode &&
-            (force || installed < minimum || installedCode < minimumCode)
+            (version.major > installed.major || force || installed < minimum || installedCode < minimumCode)
 }

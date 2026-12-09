@@ -6,11 +6,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.Dp
+import dev.ontime.R
 import dev.ontime.cloud.Cloud
 import dev.ontime.data.Profile
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,13 +57,6 @@ private fun thumbnail(context: Context, uri: Uri): Bitmap? {
 
 @Composable
 internal fun ProfileAvatar(profile: Profile, size: Dp) {
-    val initials = profile.name.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
-        .take(2).joinToString("") { it.take(1).uppercase() }.ifBlank { "•" }
-    val placeholder: @Composable () -> Unit = {
-        Surface(Modifier.size(size), shape = CircleShape, color = PaleBlue, contentColor = Blue) {
-            Box(contentAlignment = Alignment.Center) { Text(initials) }
-        }
-    }
     val context = LocalContext.current
     val generation by Cloud.profilePhotoSession.collectAsState()
     key(generation) {
@@ -74,7 +65,7 @@ internal fun ProfileAvatar(profile: Profile, size: Dp) {
         }
         val cloudOrPlaceholder: @Composable () -> Unit = {
             val photo = cloudPhoto
-            if (photo == null) placeholder()
+            if (photo == null) DefaultProfilePhoto(size)
             else Image(
                 photo.asImageBitmap(), "Profile photograph",
                 Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop,
@@ -83,4 +74,14 @@ internal fun ProfileAvatar(profile: Profile, size: Dp) {
         if (profile.photo.isBlank()) cloudOrPlaceholder()
         else ProfilePhoto(profile.photo, size, cloudOrPlaceholder)
     }
+}
+
+@Composable
+private fun DefaultProfilePhoto(size: Dp) {
+    Image(
+        painter = painterResource(R.drawable.default_profile_avatar),
+        contentDescription = null,
+        modifier = Modifier.size(size).clip(CircleShape),
+        contentScale = ContentScale.Crop,
+    )
 }
