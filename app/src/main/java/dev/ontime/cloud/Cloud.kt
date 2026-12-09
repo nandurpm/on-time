@@ -106,6 +106,10 @@ object Cloud {
     internal fun localAccountId(context: Context): String? =
         Vault.get(context, "session")?.let { JSONObject(it).getString("user_id") }
 
+    /** A deleted account can remain locally readable without restoring cloud access. */
+    internal fun localLedgerAccountId(context: Context): String? =
+        localAccountId(context) ?: prefs(context).getString("detached_account", null)
+
     private fun changeLedger(context: Context) {
         resetProfilePhoto(context)
         ledgerSession.update { it + 1 }
@@ -252,7 +256,8 @@ object Cloud {
         require(email.isNotEmpty() && email != "null") { "This sign-in did not return a verified email address." }
         LocalLedgers.open(c, user.getString("id"))
         saveSession(c,session)
-        prefs(c).edit().remove("pkce").remove("pkce_at").putString("email",email).apply()
+        prefs(c).edit().remove("pkce").remove("pkce_at").remove("detached_account")
+            .putString("email",email).apply()
         changeLedger(c)
         describe(c,"Sync pending")
         sync(c)
@@ -277,7 +282,8 @@ object Cloud {
         val c = context.applicationContext
         scope.launch { lock.withLock {
             val token = runCatching { Vault.get(c,"session")?.let(::JSONObject)?.getString("access_token") }.getOrNull()
-            check(prefs(c).edit().remove("session").remove("pkce").remove("email").commit())
+            check(prefs(c).edit().remove("session").remove("pkce").remove("email")
+                .remove("detached_account").commit())
             changeLedger(c)
             WorkManager.getInstance(c).cancelUniqueWork("ontime-periodic")
             val revoked = token == null || runCatching { request("/auth/v1/logout?scope=local",token,JSONObject()) }.isSuccess
@@ -290,13 +296,14 @@ object Cloud {
 
     suspend fun deleteAccount(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
         val token = requireNotNull(access(context)) { "Sign in to delete your cloud account." }
+        val account = requireNotNull(localAccountId(context))
         request("/rest/v1/rpc/ontime_delete_account",token,JSONObject())
         withContext(NonCancellable) {
             Store.get(context).detachDeletedAccount()
-            prefs(context).edit().clear().commit()
+            check(prefs(context).edit().clear().putString("detached_account", account).commit())
             changeLedger(context)
             WorkManager.getInstance(context).cancelUniqueWork("ontime-periodic")
-            describe(context,"Cloud account deleted · local records retained")
+            describe(context,"Cloud account deleted · local records available offline")
         }
     } }
     fun sync(context: Context) {

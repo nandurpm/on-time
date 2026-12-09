@@ -57,7 +57,7 @@ internal fun DeviceSettings(section: String, store: dev.ontime.data.Store) {
                 prefs.prefs.edit().putBoolean("gps", false).apply()
             }
         }
-        Text("Captured coordinates are included in backups and synced to your cloud account when connected.",
+        Text("Captured coordinates are included in backups and synced to your cloud account when connected. Mock locations and fixes over 500 m accuracy are ignored.",
             style = MaterialTheme.typography.bodySmall, color = Muted)
         }
         if (section == "reminders") V7ReminderControls(store)

@@ -39,6 +39,7 @@ internal class BackupStore(
         require(snapshot.days.distinctBy { it.date }.size == snapshot.days.size) { "Backup contains duplicate attendance dates." }
         require(snapshot.holidays.distinctBy { it.date }.size == snapshot.holidays.size) { "Backup contains duplicate holidays." }
         require(snapshot.leave.distinctBy { it.date }.size == snapshot.leave.size) { "Backup contains duplicate leave dates." }
+        validateEvents(snapshot)
         snapshot.punchEvents.orEmpty().forEach { dao.insertEvent(it) }
         snapshot.days.forEach { require(it.inAt!=null); LocalDate.parse(it.date); dao.put(it) }
         snapshot.profile?.let { require(it.key=="profile"); dao.put(it) }
@@ -55,6 +56,30 @@ internal class BackupStore(
         snapshot.reminderPreferences
     }
 
+    private fun validateEvents(snapshot: Snapshot) {
+        require(snapshot.events.distinctBy { it.id }.size == snapshot.events.size) {
+            "Backup contains duplicate pending edit IDs."
+        }
+        require(snapshot.events.distinctBy { it.sequence }.size == snapshot.events.size) {
+            "Backup contains duplicate pending edit sequences."
+        }
+        require(snapshot.events.all { event ->
+            event.sequence > 0 && event.key.isNotBlank() &&
+                if (event.kind == "correction") event.stream.startsWith("day/")
+                else event.stream == "${event.kind}/${event.key}"
+        }) { "Backup contains an invalid pending edit stream." }
+        val events = snapshot.punchEvents.orEmpty()
+        require(events.distinctBy { it.id }.size == events.size) {
+            "Backup contains duplicate punch event IDs."
+        }
+        val days = snapshot.days.associateBy { it.date }
+        require(events.all { event ->
+            event.kind in setOf("IN", "OUT") && event.date in days &&
+                ((event.kind == "IN" && event.at == days.getValue(event.date).inAt) ||
+                    (event.kind == "OUT" && event.at == days.getValue(event.date).outAt))
+        }) { "Backup contains a punch event that does not match its attendance day." }
+    }
+
 }
 
 internal const val MAX_BACKUP_CHARS = 40_000_000
@@ -62,4 +87,3 @@ internal const val MAX_BACKUP_CHARS = 40_000_000
 private data class Snapshot(val version:Int,val days:List<Day>,val profile:Profile?,val settings:List<Setting>,
     val holidays:List<Holiday>,val leave:List<Leave>,val corrections:List<Correction>,val events:List<Mutation>,
     val revisions:List<Revision>,val meta:List<Meta>,val conflicts:List<Conflict>,val archive:List<ArchivedEdit>,val punchEvents:List<PunchEvent>?,val reminderPreferences:Map<String,String>?)
-

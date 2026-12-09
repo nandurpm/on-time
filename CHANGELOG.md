@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+## 7.0.2
+
+- Keep local attendance records readable offline after cloud-account deletion.
+- Reject malformed backup mutations and punch events before restoring them.
+- Ignore mock, stale, and low-accuracy location fixes used for attendance punches.
+- Add Android SDK/JDK preflight checks to local development and CI.
+
 - Group report actions into PDF and Excel cards with a visible date range and separate Save, Share, and Open actions.
 - Clarify PDF report summaries and tables. Add readable Excel summaries, filters, frozen headers, and formatted numeric cells.
 - Make Profile schedule settings easier to find and clarify what accepting a cloud conflict will change.

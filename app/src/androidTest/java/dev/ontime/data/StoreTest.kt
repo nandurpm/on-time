@@ -369,6 +369,23 @@ class StoreTest {
         Assert.assertEquals(reminders, store.restore(backup))
     }
 
+    @Test fun malformedPunchEventBackupIsRejectedBeforeRestoreMutatesData() = runBlocking {
+        store.punchIn()
+        val backup = org.json.JSONObject(store.backup())
+        val events = backup.getJSONArray("punchEvents")
+        events.put(events.getJSONObject(0))
+
+        val targetDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LocalDb::class.java).build()
+        try {
+            val target = Store(targetDb, testClock)
+            Assert.assertTrue(runCatching { target.restore(backup.toString()) }.isFailure)
+            Assert.assertTrue(target.days.first().isEmpty())
+            Assert.assertTrue(target.pending().isEmpty())
+        } finally {
+            targetDb.close()
+        }
+    }
+
     @Test fun existingHolidayCannotBeUsedAsAReplacementDay() = runBlocking {
         val sunday = LocalDate.parse("2026-12-06")
         val holiday = LocalDate.parse("2026-12-09")

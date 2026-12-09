@@ -718,7 +718,7 @@ class Store internal constructor(private val db:LocalDb, private val clock:Clock
             "firstGraceMinutes","secondGraceMinutes","firstLimit","secondLimit","latestStart","secondShiftStart","secondShiftEnd",
             "secondShiftEnabled","saturdayOtStart","saturdayOtMinimum","weekdayOtMinimum","breakMinutes","workingDays","coffMinutesPerDay","coffExpiryDays")
         internal suspend fun get(context: Context): Store = withContext(Dispatchers.IO) {
-            LocalLedgers.open(context, dev.ontime.cloud.Cloud.localAccountId(context))
+            LocalLedgers.open(context, dev.ontime.cloud.Cloud.localLedgerAccountId(context))
         }
 
         internal fun openDatabase(context: Context, filename: String): Store = Store(Room.databaseBuilder(context.applicationContext,LocalDb::class.java,filename)

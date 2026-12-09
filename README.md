@@ -28,6 +28,7 @@ See [installation and updates](docs/wiki/Getting-Started.md), [attendance rules 
 Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. The checked-in Gradle 8.14.4 wrapper verifies its distribution.
 
 ```sh
+./tools/check-android-environment.sh
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ./gradlew connectedDebugAndroidTest
 ```

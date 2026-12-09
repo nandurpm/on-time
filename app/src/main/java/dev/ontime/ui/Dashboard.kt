@@ -143,7 +143,7 @@ fun Dashboard(
         val timestamp = System.currentTimeMillis()
         val stamp = displayTime(timestamp, zone)
         run(if (isIn) "Punch In saved at $stamp" else "Punch Out saved at $stamp") {
-            val fix = captureLocation(activity)?.let { Fix(it.latitude, it.longitude, it.accuracy, it.time) }
+            val fix = captureLocation(activity)?.let { Fix(it.latitude, it.longitude, it.accuracy, it.time, it.provider) }
             if (isIn) store.punchIn(fix, timestamp, choice, shift)
             else store.punchOut(permissionMinutes, choice, fix, timestamp, prior?.date)
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)

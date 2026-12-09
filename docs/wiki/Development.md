@@ -3,6 +3,7 @@
 Install **JDK 17**, **Android SDK Platform 35**, and **Build Tools 35.0.0**. Open the repository root in Android Studio or use the checked-in Gradle wrapper (8.14.4). Android 8.0/API 26 is the minimum supported device version.
 
 ```sh
+./tools/check-android-environment.sh
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ./gradlew connectedDebugAndroidTest
 ```
