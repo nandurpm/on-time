@@ -298,12 +298,17 @@ jobs:
             echo '::error::Unexpected package or release version in signed APK'; exit 1;
           }
           sha256sum ON-TIME.apk > ON-TIME.apk.sha256
-          min_version="${MINIMUM_SUPPORTED_VERSION:-0.1.0}"
+          # Older installers rely on the signed policy instead of inferring a major upgrade.
+          release_major="${RELEASE_TAG#v}"
+          release_major="${release_major%%.*}"
+          min_version="${MINIMUM_SUPPORTED_VERSION:-$release_major.0.0}"
           if ! [[ "$min_version" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
             echo '::error::Minimum version must use MAJOR.MINOR.PATCH'; exit 1
           fi
           min_code=1
-          if [[ -n "$MINIMUM_SUPPORTED_VERSION" ]]; then
+          if (( BASH_REMATCH[1] < release_major )); then
+            min_version="$release_major.0.0"
+          elif [[ -n "$MINIMUM_SUPPORTED_VERSION" ]]; then
             min_code=$(( 100000 + BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
           fi
           (( min_code <= EXPECTED_VERSION_CODE )) || exit 1

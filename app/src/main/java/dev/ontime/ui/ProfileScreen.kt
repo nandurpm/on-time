@@ -581,7 +581,7 @@ private fun ProfileEditor(profile: Profile, store: Store, run: RunAction) {
                     form = form.copy(photo = uri.toString())
                 }
         }
-    if (form.photo.isNotBlank()) ProfilePhoto(form.photo)
+    ProfileAvatar(form, 80.dp)
     TextButton(onClick = { photo.launch(arrayOf("image/*")) }) { Text("Choose profile photograph") }
     if (form.photo.isNotBlank())
         TextButton(onClick = { form = form.copy(photo = "") }) { Text("Remove photograph") }
