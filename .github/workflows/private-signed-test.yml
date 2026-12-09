@@ -1,0 +1,189 @@
+name: Private signed upgrade verification
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main commit SHA
+        type: string
+        required: true
+      test_version:
+        description: Candidate version newer than the current public release (e.g. 7.0.3)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'nandurpm/on-time' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 50
+    steps:
+      - name: Validate exact revision and test version
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          TEST_VERSION: ${{ inputs.test_version }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$EXPECTED_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]] || {
+            echo '::error::Reviewed SHA must match the dispatched main revision'; exit 1;
+          }
+          [[ "$TEST_VERSION" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]
+          code=$((100000 + BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3]))
+          (( code <= 2100000000 ))
+          umask 077
+          WORK="$RUNNER_TEMP/ontime-private-test"
+          mkdir "$WORK"
+          {
+            [[ ${#GITHUB_SHA} -ne 64 ]] || echo 'GIT_DEFAULT_HASH=sha256'
+            printf 'WORK=%s\n' "$WORK"
+            printf 'VERSION_NAME=%s\nVERSION_CODE=%s\n' "$TEST_VERSION" "$code"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify reviewed source
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK
+        timeout-minutes: 6
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+
+      - name: Verify official public upgrade baseline
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")
+          jq -e '.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' <<< "$release" >/dev/null
+          tag=$(jq -er .tag_name <<< "$release")
+          apk=$(jq -er '.assets[] | select(.name == "ON-TIME.apk") | .browser_download_url' <<< "$release")
+          checksum=$(jq -er '.assets[] | select(.name == "ON-TIME.apk.sha256") | .browser_download_url' <<< "$release")
+          [[ "$apk" == "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/ON-TIME.apk" && "$checksum" == "$apk.sha256" ]]
+          curl --fail --silent --show-error --location --max-time 90 --proto '=https' --proto-redir '=https' "$apk" -o "$WORK/previous.apk"
+          curl --fail --silent --show-error --location --max-time 30 --proto '=https' --proto-redir '=https' "$checksum" -o "$WORK/previous.sha256"
+          digest=$(cut -d' ' -f1 "$WORK/previous.sha256")
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          published_digest=$(jq -er '.assets[] | select(.name == "ON-TIME.apk") | .digest' <<< "$release")
+          [[ "$published_digest" == "sha256:$digest" ]]
+          printf '%s  %s\n' "$digest" "$WORK/previous.apk" | sha256sum --check --status
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/apksigner" verify "$WORK/previous.apk" >/dev/null
+          old_code=$("$sdk/aapt" dump badging "$WORK/previous.apk" |
+            sed -n "s/^package: name='dev.ontime' versionCode='\([0-9]*\)'.*/\1/p")
+          [[ "$old_code" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE > old_code )) || {
+            echo '::error::Candidate Android version code must exceed the verified public baseline'; exit 1;
+          }
+          echo 'Verified public baseline and higher candidate version code.'
+
+      - name: Build minified release APK without live services
+        timeout-minutes: 16
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/ontime-private-gradle
+          SUPABASE_URL: https://127.0.0.1
+          SUPABASE_ANON_KEY: signed-upgrade-test-only
+          FIREBASE_PROJECT_ID: ''
+          FIREBASE_APP_ID: ''
+          FIREBASE_SENDER_ID: ''
+          FIREBASE_API_KEY: ''
+          FIREBASE_SMOKE: 'false'
+          FIREBASE_FOR_PUBLIC_BUILD: 'false'
+          FIREBASE_BROADCAST_ENABLED: 'false'
+          FIREBASE_TEST_DEVICE_SCREEN: 'false'
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease > "$WORK/build.log" 2>&1 || {
+            echo '::error::Private release build, unit tests or lint failed'; exit 1;
+          }
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$unsigned"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump resources "$unsigned" > "$WORK/resources.txt"
+          if grep -Eq 'string/(google_app_id|project_id|gcm_defaultSenderId|google_api_key)([[:space:]]|$)' "$WORK/resources.txt"; then
+            echo '::error::Unexpected Firebase client configuration'; exit 1
+          fi
+          echo 'Built private test APK with Firebase disabled.'
+
+      - name: Sign APK and verify certificate compatibility
+        timeout-minutes: 4
+        env:
+          STORE: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for setting in STORE SIGNING_STORE_PASSWORD SIGNING_ALIAS SIGNING_KEY_PASSWORD; do
+            [[ -n "${!setting}" ]] || { echo '::error::Release signing configuration is incomplete'; exit 1; }
+          done
+          keystore=$(mktemp "$WORK/keystore.XXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          {
+            printf '%s' "$STORE" | base64 --decode > "$keystore"
+            "$sdk/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$WORK/aligned.apk"
+            "$sdk/apksigner" sign --ks "$keystore" --ks-key-alias "$SIGNING_ALIAS" \
+              --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD \
+              --out "$WORK/candidate.apk" "$WORK/aligned.apk"
+            signing_digests() {
+              "$sdk/apksigner" verify --print-certs "$1" |
+                sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' | sort -u
+            }
+            old=$(signing_digests "$WORK/previous.apk")
+            new=$(signing_digests "$WORK/candidate.apk")
+            [[ -n "$old" && "$old" == "$new" ]] || exit 1
+            package=$("$sdk/aapt" dump badging "$WORK/candidate.apk" | sed -n '/^package: /p')
+            [[ "$package" == "package: name='dev.ontime' versionCode='$VERSION_CODE' versionName='$VERSION_NAME' "* ]] || exit 1
+          } > "$WORK/sign.log" 2>&1
+          echo 'Verified same signer, package and requested version.'
+
+      - name: Enable emulator acceleration
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Verify signed upgrade on a disposable offline emulator
+        timeout-minutes: 18
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 29
+          arch: x86_64
+          emulator-boot-timeout: 420
+          script: |
+            timeout --kill-after=5s 20s adb shell svc wifi disable
+            timeout --kill-after=5s 20s adb shell svc data disable
+            timeout --kill-after=5s 20s adb shell cmd connectivity airplane-mode enable
+            timeout --kill-after=5s 20s bash -euo pipefail -c 'test "$(adb shell settings get global airplane_mode_on | tr -d "\r")" = 1'
+            timeout --kill-after=5s 30s bash -euo pipefail -c 'for attempt in {1..5}; do if adb shell dumpsys connectivity | tr -d "\r" | grep -E "^[[:space:]]*Active default network: none[[:space:]]*$" >/dev/null; then exit 0; fi; sleep 2; done; exit 1'
+            timeout --kill-after=10s 120s adb install "$WORK/previous.apk"
+            timeout --kill-after=5s 45s adb shell am start -W -n dev.ontime/.ui.MainActivity
+            sleep 4
+            timeout --kill-after=5s 20s adb shell pidof dev.ontime
+            timeout --kill-after=5s 20s bash -euo pipefail -c 'adb shell cmd package list packages -U dev.ontime | grep -E "^package:dev\.ontime uid:[0-9]+[[:space:]]*$" > "$WORK/uid.before"'
+            timeout --kill-after=10s 120s adb install -r "$WORK/candidate.apk"
+            timeout --kill-after=5s 45s adb shell am start -W -n dev.ontime/.ui.MainActivity
+            sleep 4
+            timeout --kill-after=5s 20s adb shell pidof dev.ontime
+            timeout --kill-after=5s 20s bash -euo pipefail -c 'adb shell cmd package list packages -U dev.ontime | grep -E "^package:dev\.ontime uid:[0-9]+[[:space:]]*$" > "$WORK/uid.after"; cmp -s "$WORK/uid.before" "$WORK/uid.after"'
+            timeout --kill-after=5s 30s bash -euo pipefail -c 'adb shell dumpsys package dev.ontime | sed -E "s/^[[:space:]]+//; s/[[:space:]]+$//" | grep -Fqx "versionName=$VERSION_NAME"'
+            echo 'Upgrade verified without uninstalling; package UID and candidate version match.'
+
+      - name: Remove temporary test files
+        if: always()
+        run: |
+          set -euo pipefail
+          test "${WORK:-$RUNNER_TEMP/ontime-private-test}" = "$RUNNER_TEMP/ontime-private-test"
+          rm -rf -- "$RUNNER_TEMP/ontime-private-test" "$RUNNER_TEMP/ontime-private-gradle"
+          rm -f -- app/build/outputs/apk/release/app-release-unsigned.apk
