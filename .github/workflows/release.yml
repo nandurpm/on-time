@@ -232,7 +232,9 @@ jobs:
           set -euo pipefail
           history="$GITHUB_SHA"
           if previous_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' 2>"$RUNNER_TEMP/ontime-notes-error"); then
-            history="refs/tags/$previous_tag..$GITHUB_SHA"
+            if [[ "$previous_tag" != "$RELEASE_TAG" ]] && git rev-parse --verify "refs/tags/$previous_tag" >/dev/null 2>&1; then
+              history="refs/tags/$previous_tag..$GITHUB_SHA"
+            fi
           elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/ontime-notes-error"; then
             cat "$RUNNER_TEMP/ontime-notes-error" >&2
             exit 1
