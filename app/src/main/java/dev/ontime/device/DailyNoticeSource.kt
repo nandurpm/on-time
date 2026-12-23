@@ -1,7 +1,9 @@
 package dev.ontime.device
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import dev.ontime.R
 import java.io.ByteArrayOutputStream
 import java.net.URL
 import java.time.Instant
@@ -15,6 +17,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val noticeZone = ZoneId.of("Asia/Kolkata")
+private val christmasStart = Instant.parse("2026-12-25T02:30:00Z")
+private val christmasEnd = Instant.parse("2026-12-25T18:30:00Z")
+internal fun christmasNoticeActive(now: Instant): Boolean = now >= christmasStart && now < christmasEnd
+
+private val announcementFile = Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(webp|png|jpe?g)")
+internal fun announcementImageAddress(name: String?): String? =
+    name?.takeIf(announcementFile::matches)?.let {
+        "https://raw.githubusercontent.com/nandurpm/on-time/main/announcements/$it"
+    }
+internal fun announcementImageNameFromUrl(url: String?): String? {
+    // The scheduled festive campaign uses its immutable, checksum-verified asset revision.
+    if (url == "https://raw.githubusercontent.com/nandurpm/on-time/4386bd2e839bd6c15fb80a513aead526d3d0e9e724c0c40ce375f3e11cae38da/announcements/christmas-2026.webp")
+        return "christmas-2026.webp"
+    val name = url?.substringAfterLast('/') ?: return null
+    return name.takeIf { announcementImageAddress(it) == url }
+}
 internal fun noticeDate(now: Instant): LocalDate = now.atZone(noticeZone).toLocalDate()
 
 internal fun supportedNotice(path: String): Boolean {
@@ -69,11 +87,31 @@ internal object DailyNoticeSource {
         }
     }
 
-    private fun get(address: String, limit: Int): ByteArray {
+    suspend fun loadChristmas(context: Context): Bitmap? = withContext(Dispatchers.IO) {
+        BitmapFactory.decodeResource(context.resources, R.drawable.christmas_2026)
+    }
+
+    // Used from the FCM service worker thread as well as the in-app notice.
+    fun loadAnnouncementImage(name: String?): Bitmap? {
+        val address = announcementImageAddress(name) ?: return null
+        return runCatching {
+            val bytes = get(address, 1024 * 1024, timeout = 1200)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth !in 1..2048 || bounds.outHeight !in 1..2048 ||
+                bounds.outWidth.toLong() * bounds.outHeight > 2_000_000L ||
+                bounds.outMimeType !in setOf("image/webp", "image/png", "image/jpeg")
+            ) return null
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    private fun get(address: String, limit: Int, timeout: Int = 2500): ByteArray {
         val connection = URL(address).openConnection() as HttpsURLConnection
         try {
-            connection.connectTimeout = 2500
-            connection.readTimeout = 2500
+            val started = android.os.SystemClock.elapsedRealtime()
+            connection.connectTimeout = timeout
+            connection.readTimeout = timeout
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", "ON-TIME-notices")
             if (connection.responseCode != 200) throw java.io.IOException("Notice unavailable")
@@ -82,6 +120,8 @@ internal object DailyNoticeSource {
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
+                    if (android.os.SystemClock.elapsedRealtime() - started > 2L * timeout)
+                        throw java.io.IOException("Notice download timed out")
                     val count = input.read(buffer)
                     if (count < 0) break
                     if (output.size() + count > limit) throw java.io.IOException("Notice too large")

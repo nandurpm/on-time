@@ -46,6 +46,8 @@ internal fun NotificationPermissionGate(activity: FragmentActivity): Boolean {
     var requested by remember(preferences) { mutableStateOf(preferences.getBoolean("requested", false)) }
     var allowed by remember(activity) { mutableStateOf(Reminders.appNotificationsAllowed(activity)) }
     var canRequest by remember(activity) { mutableStateOf(false) }
+    var settingsUnavailable by remember(activity) { mutableStateOf(false) }
+    val showSettings = { settingsUnavailable = !openNotificationSettings(activity) }
     val refresh = {
         allowed = Reminders.appNotificationsAllowed(activity)
         canRequest = Build.VERSION.SDK_INT >= 33 &&
@@ -89,25 +91,35 @@ internal fun NotificationPermissionGate(activity: FragmentActivity): Boolean {
                     ) { Text("Allow notifications") }
                 }
                 if (canRequest) {
-                    OutlinedButton(onClick = { openNotificationSettings(activity) }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = showSettings, modifier = Modifier.fillMaxWidth()) {
                         Text("Open notification settings")
                     }
                 } else {
-                    Button(onClick = { openNotificationSettings(activity) }, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = showSettings, modifier = Modifier.fillMaxWidth()) {
                         Text("Open notification settings")
                     }
                 }
+                if (settingsUnavailable) Text("Open Android Settings → Apps → ON TIME → Notifications and allow notifications. If your device policy blocks this setting, contact your administrator.")
             }
         }
     }
     return false
 }
 
-private fun openNotificationSettings(activity: FragmentActivity) {
+private fun openNotificationSettings(activity: FragmentActivity): Boolean {
     val packageUri = Uri.fromParts("package", activity.packageName, null)
-    try {
-        activity.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName))
-    } catch (_: android.content.ActivityNotFoundException) {
-        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+    val intents = listOf(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
+    )
+    return intents.any { intent ->
+        try {
+            activity.startActivity(intent)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 }

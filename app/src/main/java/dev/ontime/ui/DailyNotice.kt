@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import dev.ontime.device.DailyNoticeSource
+import dev.ontime.device.christmasNoticeActive
 import dev.ontime.device.noticeDate
 import java.time.Instant
 import java.time.LocalDate
@@ -37,13 +38,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun DailyNotice(context: Context, foreground: Boolean, open: Int, enabled: Boolean) {
-    val day by produceState(noticeDate(Instant.now()), foreground) {
+    val slot by produceState(Instant.now().let { noticeDate(it) to christmasNoticeActive(it) }, foreground) {
         while (foreground) {
-            value = noticeDate(Instant.now())
+            val now = Instant.now()
+            value = noticeDate(now) to christmasNoticeActive(now)
             delay(1_000)
         }
     }
-    DailyNoticeDialog(context, foreground, open, enabled, day, { noticeDate(Instant.now()) }, DailyNoticeSource::load)
+    DailyNoticeDialog(
+        context, foreground, open, enabled, slot.first, { noticeDate(Instant.now()) },
+        loadImage = { if (slot.second) DailyNoticeSource.loadChristmas(context) else DailyNoticeSource.load() },
+        christmas = slot.second,
+        currentChristmas = { christmasNoticeActive(Instant.now()) },
+    )
 }
 
 @Composable
@@ -55,21 +62,24 @@ internal fun DailyNoticeDialog(
     day: LocalDate,
     currentDay: () -> LocalDate,
     loadImage: suspend () -> Bitmap?,
+    christmas: Boolean = false,
+    currentChristmas: () -> Boolean = { false },
 ) {
     val preferences = remember(context) { context.getSharedPreferences("daily_notice", Context.MODE_PRIVATE) }
-    var image by remember(day) { mutableStateOf<Bitmap?>(null) }
-    var displayed by remember(day) { mutableStateOf(false) }
-    LaunchedEffect(foreground, open, enabled, day) {
+    var image by remember(day, christmas) { mutableStateOf<Bitmap?>(null) }
+    var displayed by remember(day, christmas) { mutableStateOf(false) }
+    LaunchedEffect(foreground, open, enabled, day, christmas) {
         if (!foreground || !enabled) {
             displayed = false
             return@LaunchedEffect
         }
         val today = day.toString()
-        if (preferences.getString("shown_on", null) == today) return@LaunchedEffect
+        val seenKey = if (christmas) "christmas_2026_shown_on" else "shown_on"
+        if (preferences.getString(seenKey, null) == today) return@LaunchedEffect
         val bitmap = withTimeoutOrNull(5_000) { loadImage() }
-        if (currentDay() != day) return@LaunchedEffect
+        if (currentDay() != day || currentChristmas() != christmas) return@LaunchedEffect
         image = bitmap
-        preferences.edit().putString("shown_on", today).apply()
+        preferences.edit().putString(seenKey, today).apply()
         displayed = true
     }
     if (!displayed) return
@@ -84,8 +94,8 @@ internal fun DailyNoticeDialog(
                 val height = (LocalConfiguration.current.screenHeightDp * 0.65f).dp
                 val bitmap = image
                 if (bitmap == null) {
-                    Text("ON TIME daily notice", style = MaterialTheme.typography.titleMedium)
-                    Text("Review today’s shift and remember to record your punches.")
+                    Text(if (christmas) "Merry Christmas" else "ON TIME daily notice", style = MaterialTheme.typography.titleMedium)
+                    Text(if (christmas) "Wishing you a joyful Christmas from ON TIME." else "Review today’s shift and remember to record your punches.")
                 } else Image(
                     bitmap = remember(bitmap) { bitmap.asImageBitmap() },
                     contentDescription = "ON TIME daily notice",
