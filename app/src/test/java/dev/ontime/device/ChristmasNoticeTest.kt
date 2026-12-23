@@ -17,6 +17,8 @@ class ChristmasNoticeTest {
         assertEquals("https://raw.githubusercontent.com/nandurpm/on-time/main/announcements/christmas-2026.webp",
             announcementImageAddress("christmas-2026.webp"))
         assertEquals("christmas-2026.webp", announcementImageNameFromUrl(announcementImageAddress("christmas-2026.webp")))
+        assertEquals("christmas-2026.webp", announcementImageNameFromUrl(
+            "https://raw.githubusercontent.com/nandurpm/on-time/4386bd2e839bd6c15fb80a513aead526d3d0e9e724c0c40ce375f3e11cae38da/announcements/christmas-2026.webp"))
         assertNull(announcementImageNameFromUrl("https://raw.githubusercontent.com/nandurpm/on-time/main/notice/christmas-2026.webp"))
         assertNull(announcementImageNameFromUrl("https://raw.githubusercontent.com.evil.invalid/nandurpm/on-time/main/announcements/christmas-2026.webp"))
         assertNull(announcementImageNameFromUrl("https://raw.githubusercontent.com/nandurpm/on-time/main/announcements/christmas-2026.webp?x=1"))

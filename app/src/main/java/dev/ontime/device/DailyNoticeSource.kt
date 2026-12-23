@@ -27,6 +27,9 @@ internal fun announcementImageAddress(name: String?): String? =
         "https://raw.githubusercontent.com/nandurpm/on-time/main/announcements/$it"
     }
 internal fun announcementImageNameFromUrl(url: String?): String? {
+    // The scheduled festive campaign uses its immutable, checksum-verified asset revision.
+    if (url == "https://raw.githubusercontent.com/nandurpm/on-time/4386bd2e839bd6c15fb80a513aead526d3d0e9e724c0c40ce375f3e11cae38da/announcements/christmas-2026.webp")
+        return "christmas-2026.webp"
     val name = url?.substringAfterLast('/') ?: return null
     return name.takeIf { announcementImageAddress(it) == url }
 }
