@@ -46,7 +46,7 @@ class AccessibilityUiTest {
         try {
             composeRule.setContent {
                 OnTimeTheme {
-                    DailyNoticeDialog(context, true, opening.intValue, true, date.value, { date.value }) { null }
+                    DailyNoticeDialog(context, true, opening.intValue, true, date.value, { date.value }, loadImage = { null })
                 }
             }
             composeRule.onNodeWithText("ON TIME daily notice").assertExists()
@@ -55,6 +55,45 @@ class AccessibilityUiTest {
             composeRule.onNodeWithText("ON TIME daily notice").assertDoesNotExist()
             composeRule.runOnIdle { date.value = date.value.plusDays(1) }
             composeRule.onNodeWithText("ON TIME daily notice").assertExists()
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test fun christmasNoticeUsesSeparateDailyKeyAndDisappearsAtExpiry() {
+        val base = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val context = object : android.content.ContextWrapper(base) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("christmas_notice_instrumentation", mode)
+        }
+        val prefs = context.getSharedPreferences("daily_notice", android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val date = java.time.LocalDate.of(2026, 12, 25)
+        val opening = mutableIntStateOf(0)
+        val christmas = mutableStateOf(false)
+        try {
+            composeRule.setContent {
+                OnTimeTheme {
+                    DailyNoticeDialog(
+                        context, true, opening.intValue, true, date, { date },
+                        loadImage = { null },
+                        christmas = christmas.value,
+                        currentChristmas = { christmas.value },
+                    )
+                }
+            }
+            composeRule.onNodeWithText("ON TIME daily notice").assertExists()
+            composeRule.onNodeWithText("Close").performClick()
+            composeRule.runOnIdle { christmas.value = true }
+            composeRule.onNodeWithText("Merry Christmas").assertExists()
+            composeRule.runOnIdle { christmas.value = false }
+            composeRule.onNodeWithText("Merry Christmas").assertDoesNotExist()
+            composeRule.runOnIdle { christmas.value = true; opening.intValue++ }
+            composeRule.onNodeWithText("Merry Christmas").assertDoesNotExist()
+            composeRule.runOnIdle {
+                assertEquals(date.toString(), prefs.getString("shown_on", null))
+                assertEquals(date.toString(), prefs.getString("christmas_2026_shown_on", null))
+            }
         } finally {
             prefs.edit().clear().commit()
         }
