@@ -630,7 +630,7 @@ internal fun BackupControls(store: Store, run: RunAction) {
         val password = pendingPassword
         pendingPassword = ""
         if (uri != null && password.length >= 12) run("Encrypted daily backup enabled") {
-            AutomaticBackup.select(context, store, uri, password)
+            withContext(Dispatchers.IO) { AutomaticBackup.select(context, store, uri, password) }
             automatic = true
         }
     }
@@ -666,8 +666,10 @@ internal fun BackupControls(store: Store, run: RunAction) {
         Text(if (automatic) "Change daily backup settings" else "Set up encrypted daily backup")
     }
     if (automatic) TextButton(onClick = {
-        AutomaticBackup.stop(context, store)
-        automatic = false
+        run("Automatic backup turned off") {
+            withContext(Dispatchers.IO) { AutomaticBackup.stop(context, store) }
+            automatic = false
+        }
     }) { Text("Turn off automatic backup") }
     OutlinedButton(onClick = { destinationChoice = "Save backup" }) { Text("Save encrypted backup") }
     OutlinedButton(onClick = { open.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) {
