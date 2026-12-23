@@ -72,6 +72,13 @@ class AnnouncementPushService : FirebaseMessagingService() {
             title = notification?.title?.trim()?.takeIf(String::isNotEmpty)?.take(100)
                 ?: getString(R.string.announcements_channel_name)
         }
+        val imageName = if (message.data.isNotEmpty()) message.data["image_name"]
+            else announcementImageNameFromUrl(notification?.imageUrl?.toString())
+        val picture = DailyNoticeSource.loadAnnouncementImage(imageName)
+        if (message.data.isNotEmpty() &&
+            !announcementIsCurrent(message.data["expires_at_epoch_ms"], System.currentTimeMillis())
+        ) return
+        if (!Reminders.appNotificationsAllowed(this)) return
         AnnouncementPush.ensureChannel(this)
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         val pending = launch?.let {
@@ -81,7 +88,8 @@ class AnnouncementPushService : FirebaseMessagingService() {
             .setSmallIcon(R.drawable.ic_announcement)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setStyle(if (picture != null) NotificationCompat.BigPictureStyle().bigPicture(picture).setSummaryText(body)
+                else NotificationCompat.BigTextStyle().bigText(body))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .apply { if (pending != null) setContentIntent(pending) }
