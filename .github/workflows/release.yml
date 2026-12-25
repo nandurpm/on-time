@@ -244,7 +244,7 @@ jobs:
             git log --no-merges --max-count=20 --format='- %s' "$history" --
           } > app/build/outputs/apk/release/release-notes.md
       - name: Transfer unsigned APK and release notes to signing job
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ON-TIME-unsigned
           path: |
@@ -395,7 +395,7 @@ jobs:
             }
           echo "Previous and new APK signing certificates match. Version code: $old_code → $new_code."
       - name: Transfer signed release assets
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ON-TIME-signed-candidate
           path: |
