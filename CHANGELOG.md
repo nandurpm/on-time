@@ -1,5 +1,21 @@
 # Changelog
 
+## 7.0.6
+
+- Protect automatic backups across shared folders and configuration changes (#59).
+
+## 7.0.5
+
+- Require notification setup reliably and show a Christmas image greeting.
+
+## 7.0.4
+
+- Private signed-upgrade verification workflow (#57). (Same commit as 7.0.3.)
+
+## 7.0.3
+
+- Major-update policy and default profile avatar (#56).
+
 ## Audit follow-up
 
 - Include a saved designation in PDF and Excel summaries.

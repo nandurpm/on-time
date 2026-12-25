@@ -9,3 +9,10 @@ local.properties
 supabase/.temp/
 
 .kotlin/
+
+.env.*
+!.env.example
+google-services.json
+*.aab
+captures/
+.cxx/
